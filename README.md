@@ -2,17 +2,22 @@
 
 **Keywos 参数体系 + cwbitz 识别引擎 + `01` 序号样式**
 
-一个用于 [Sub-Store](https://github.com/sub-store-org/Sub-Store) 的节点重命名脚本。保留 Keywos/rule 的短参数习惯（`#flag&out=en&name=机场名`），识别与重组能力来自 cwbitz 的引擎（201 条国家表、19 条线路表、四级排序），序号输出为 `01`/`02`/`03` 而非 `#1`。
+一个用于 [Sub-Store](https://github.com/sub-store-org/Sub-Store) 的节点重命名脚本。参数层沿用 Keywos/rule 的短参数习惯（`#flag&out=en&name=机场名`），外加 `rateRange` 精确倍率筛选；识别与重组能力来自 cwbitz 的引擎（201 条国家表、19 条线路表），序号输出为 `01`/`02`/`03` 而非 `#1`。
 
 ## 特性
 
-- **Keywos 短参数**：`flag`、`out=`、`one`、`name=`、`blkey=`、`blgd`、`blpx`、`nm` 等全部可用
-- **cwbitz 长参数**：`countryLabelType`、`addLineLabel`、`customLabel`、`rateRange` 等同样有效
-- **两位补零序号**：`香港 01`、`香港 02`、`香港 10`，可用 `idxPad` 调整
-- **繁体与城市名识别**：`臺灣`、`美國`、`洛杉矶`、`圣何塞`、`台北` 均可识别
-- **19 条线路表**：CN2 GIA、AS9929、CMI、IPLC、IEPL、BGP、家宽(RES)、商宽(IDC)、专线(DL) 等
-- **四级分组排序**：国家 → 倍率 → 线路 → 自定义标签
-- **纯本地执行**：无任何网络请求，不上传节点数据
+- **Keywos 短参数 + `rateRange`**：其余 cwbitz 长参数不接收，传入会被忽略
+- **默认不加国旗**：需要时显式写 `flag`
+- **两位补零序号**：`香港 01`、`香港 02`、`香港 10`
+- **识别覆盖广**：201 条国家表，含城市名（`洛杉矶`、`圣何塞`、`台北`…）与简繁体（`台湾`/`台灣`/`臺灣`、`美国`/`美國`）
+- **识别优先级合理**：中文国名、英文全称/城市/国旗优先于两字母代码，`台湾 LA` 不会被判成美国，`南非 IPLC` 不会被判成圣卢西亚
+- **对分隔符不敏感**：`香港IPLC`、`IPLC+家宽`、`Hong-Kong`、`🔥香港` 都能识别
+- **识别可控**：`in=` 限定输入来源，`abs=` 调整匹配边界
+- **19 条线路表，支持多线路标签**：`[CN2 GIA|IPLC|家宽]`
+- **精确倍率筛选**：`rateRange` 支持区间、取反、多区间；倍率解析不会被名字里的序号干扰
+- **两种排序**：`sort` 按国家表顺序，`blpx` 把带倍率/线路的节点后置
+- **无自定义标签**：`blkey` 只把命中的关键词保留在名字末尾
+- **纯本地执行**：无任何网络请求，不上传节点数据；不改动传入的节点对象；正则预编译，500 个节点约 1–2ms
 
 ## 使用
 
@@ -28,63 +33,41 @@ https://raw.githubusercontent.com/<你的用户名>/<仓库名>/main/rename.js
 https://raw.githubusercontent.com/<你的用户名>/<仓库名>/main/rename.js#flag&out=en&name=MyAirport&one
 ```
 
-参数值含特殊字符需 URI 编码：`|` → `%7C`，空格 → `%20`，`>` → `%3E`，`+` → `%2B`。
+参数值含特殊字符需 URI 编码：`空格` → `%20`，`+` → `%2B`，`>` → `%3E`，`|` → `%7C`。
 需要绕过 CDN 缓存时在末尾追加 `#noCache`。
 
 ## 参数说明
 
-### Keywos 短参数
-
 | 参数 | 取值 | 说明 |
 |---|---|---|
-| `out=` | `cn`/`zh`/`us`/`en`/`quan`/`gq`/`flag` | 输出格式。`cn`=中文（默认），`us`/`en`=**两字母代码**，`quan`=英文全名，`gq`/`flag`=只输出国旗 |
-| `in=` | `zh`/`en`/`flag`/`quan` | 强制指定输入格式。本版自动识别，一般无需指定 |
-| `flag` | 无值 | 节点前加国旗 |
+| `out=` | `cn`/`zh`/`us`/`en`/`quan`/`gq`/`flag` | 输出格式。`cn`/`zh`=中文（默认），`us`/`en`=**两字母代码**，`quan`=英文全名，`gq`/`flag`=只输出国旗 |
+| `in=` | `zh`/`cn`、`en`/`us`、`flag`/`gq`、`quan` | 限定输入识别来源：中文 / 两字母代码 / 国旗 / 英文全名。不写=自动识别全部来源 |
+| `abs=` | `en`/`all`/`off` | 匹配边界。`en`=默认；`all`=中文别名两侧也不能是汉字（更严，`俄罗斯联邦` 这类带后缀的全称会认不出）；`off`=两字母代码不再要求词边界（用于 `xxHKxx` 这类粘连写法，也更容易误判） |
+| `flag` | 无值 | 节点前加国旗。**默认不加**；`out=gq/flag` 时不重复加 |
 | `one` | 无值 | 单节点地区不显示序号 |
-| `name=` | 任意字符串 | 机场名前缀 |
-| `nf` | 无值 | 机场名置顶（本版 `head` 已是默认，为兼容保留） |
+| `name=` | 任意字符串 | 机场名前缀（默认置于最前） |
+| `nf` | 无值 | 兼容保留。机场名本就置顶，不影响结果 |
 | `sn=` | 1–2 字符 | 国家标签与序号间的分隔符，默认空格 |
 | `fgf=` | 任意字符串 | 国旗与后续内容间的分隔符，默认空格 |
-| `blkey=` | `词1+词2` | 保留关键词，支持 `词>新名`；如 `blkey=GPT%3EChatGPT+IPLC` |
-| `blgd` | 无值 | 保留倍率与线路标识（走 19 条线路表） |
+| `blkey=` | `词1+词2` | 保留关键词，支持 `词>新名`；命中的词追加到名字末尾，如 `blkey=GPT%3EChatGPT+IPLC` |
+| `blgd` | 无值 | 保留线路标识（走 19 条线路表） |
 | `bl` | 无值 | 保留倍率标识，如 `3×` |
 | `nx` | 无值 | 只保留 1 倍率与不显示倍率的节点 |
 | `blnx` | 无值 | 只保留高倍率节点（等价 `rateRange=2\|`） |
+| `rateRange=` | 区间表达式 | 精确倍率筛选：`2\|` ≥2，`\|3` ≤3，`1\|2` 闭区间，`!1\|` 取反，多区间用逗号。显式写时优先于 `blnx` |
 | `clear` | 无值 / `false` | 清理信息节点，**默认开启** |
-| `blpx` | 无值 | 按国家表顺序分组排序 |
-| `nm` | 无值 | 保留未匹配节点。**本版默认保留**，需写 `nm=false` 才丢弃 |
+| `blpx` | 无值 | 带倍率或线路标识的节点后置，其余保持原顺序 |
+| `sort` | 无值 | 按国家表顺序分组排序（国家 → 倍率 → 线路） |
+| `nm` | 无值 | 保留未匹配节点。**默认保留**，写 `nm=false` 才丢弃 |
 | `blockquic=` | `on`/`off` | 控制 QUIC 阻止 |
 
-> **`out=en` 的含义与 cwbitz 相反。** 本脚本遵循 Keywos：`out=en` 输出两字母代码。若要英文全名请用 `out=quan`，或用长参数 `countryLabelType=en`。
-
-### cwbitz 长参数
-
-| 参数 | 取值 | 说明 |
-|---|---|---|
-| `countryLabelType` | `zh`/`en`/`code`/`flag` | 国家标签类型，`en` 为英文全名 |
-| `providerLabel` / `providerLabelPos` | 字符串 / `head`\|`tail` | 机场名及其位置 |
-| `addFlagLabel` | 布尔 | 是否加国旗 |
-| `addRateLabel` | 布尔 | 是否加倍率标签 |
-| `addLineLabel` | 布尔 | 是否加线路标签 |
-| `customLabel` | `词1\|词2` | 自定义标签，支持 `词>新名` |
-| `filterInvalid` | 布尔 | 过滤信息节点 |
-| `filterUnmatched` | 布尔 | 过滤未匹配节点 |
-| `sortNodes` | 布尔 | 分组排序 |
-| `rmSingleIdx` | 布尔 | 单节点去序号 |
-| `blockQuic` | 布尔 | 阻止 QUIC |
-| `rateRange` | 区间表达式 | `2\|` 表示 ≥2，`\|3` 表示 ≤3，`!1.5\|` 取反，多区间用 `,` |
-| `providerLabelSep` | 1–2 字符 | 默认 `\|` |
-| `indexLabelSep` | 1–2 字符 | 序号分隔符，默认空格 |
-| `attrLabelSep` | 1–2 字符 | 属性标签包裹符，默认 `[]` |
-| `attrItemSep` | 1 字符 | 属性标签内部分隔符，默认 `\|` |
-
-### 本版新增
-
-| 参数 | 取值 | 说明 |
-|---|---|---|
-| `idxPad` | `1`–`4` | 序号补零位数，默认 `2` → `01`/`02`/`10`；设为 `1` 则退回 `1`/`2` |
-
-参数冲突时，**Keywos 短参数优先于 cwbitz 长参数**。
+> **`out=en` 输出两字母代码**（Keywos 语义）。需要英文全名请用 `out=quan`。
+>
+> `nx` 与 `rateRange` 同时写时以 `nx` 为准；`rateRange` 写错时不做筛选；名字里没写倍率的节点，在 `nx`/`blnx`/`rateRange` 下一律保留。
+>
+> `clear` 的中文关键词里，「群」不会误伤「群岛」；英文关键词按整词匹配，`Plane`、`NextGen` 不会被当成 `plan`、`next`。
+>
+> 已移除的 cwbitz 长参数（`countryLabelType`、`addFlagLabel`、`customLabel`、`sortNodes`、`idxPad` 等）传入不会生效。
 
 ## 示例
 
@@ -92,20 +75,23 @@ https://raw.githubusercontent.com/<你的用户名>/<仓库名>/main/rename.js#f
 # 国旗 + 两字母代码 + 机场名
 #flag&out=en&name=MyAirport
 
-# 保留线路与倍率，按国家排序
+# 保留线路与倍率，按国家表顺序排序
+#blgd&bl&sort
+
+# 带倍率/线路的节点后置，其余保持原顺序
 #blgd&bl&blpx
 
-# 保留 IPLC/家宽，并把 GPT 改名为 ChatGPT
-#blkey=IPLC%2B%E5%AE%B6%E5%AE%BD%2BGPT%3EChatGPT
+# 精确倍率：只要 0.5 到 2 倍之间
+#rateRange=0.5%7C2&bl
 
-# 只要 2 倍及以上
-#rateRange=2%7C&addRateLabel=true
+# 只要 2 倍及以上，并显示倍率
+#blnx&bl
 
-# 自定义标签：流媒体改名 Streaming
-#customLabel=%E6%B5%81%E5%AA%92%E4%BD%93%3EStreaming%7CVLESS
+# 订阅只用两字母代码命名时，限定输入来源避免误判
+#in=en&flag
 
-# 序号不补零
-#idxPad=1
+# 机场把代码和字母粘在一起（如 xxHKxx）时放宽匹配
+#abs=off
 ```
 
 ## 效果
@@ -119,25 +105,51 @@ https://raw.githubusercontent.com/<你的用户名>/<仓库名>/main/rename.js#f
 剩余流量：100GB
 ```
 
-`#blgd&bl&blpx` 输出（`blpx` 按国家表顺序，台湾排在日本之前）：
+`#blgd&bl&sort` 输出（按国家表顺序，台湾排在日本之前）：
 
 ```
-🇭🇰 香港 01 [IPLC|家宽]
-🇹🇼 台湾 01
-🇯🇵 日本 01 [0.5×|CN2 GIA|家宽]
+香港 01 [IPLC|家宽]
+台湾 01
+日本 01 [0.5×|CN2 GIA|家宽]
 ```
 
-信息节点「剩余流量：100GB」被 `clear` 默认清理掉。
+`#blgd&bl&blpx` 输出（不带标识的节点在前，带标识的按原顺序在后）：
+
+```
+台湾 01
+香港 01 [IPLC|家宽]
+日本 01 [0.5×|CN2 GIA|家宽]
+```
+
+信息节点「剩余流量：100GB」被 `clear` 默认清理掉。需要国旗时加 `flag`。
 
 ## 与两个上游的区别
 
-| 对比项 | Keywos/rule | cwbitz | 本脚本 |
+| 对比项 | FengNinger（Keywos/rule 分支） | cwbitz | 本脚本 |
 |---|---|---|---|
-| 参数风格 | 短参数 | 长参数 | 两者都支持，短参数优先 |
+| 参数风格 | 短参数 | 长参数 | 短参数 + `rateRange` |
 | 序号 | `01` | `#1` | **`01`** |
-| 未匹配节点 | 默认丢弃 | 默认保留 | 默认保留（沿用 cwbitz） |
-| `out=en` 含义 | 两字母代码 | 英文全名 | 两字母代码（沿用 Keywos） |
-| `rateRange` | 无 | 需配 `addRateLabel` | **不配也生效**（改用改名前的 `_rate`） |
+| 默认国旗 | 不加 | 加 | **不加** |
+| 未匹配节点 | 默认丢弃 | 默认保留 | 默认保留 |
+| `out=en` 含义 | 两字母代码 | 英文全名 | 两字母代码 |
+| 识别覆盖 | 189×4 数组，不认繁体，城市名仅个别 | 201 条，含城市名与繁体 | 201 条，含城市名与繁体 |
+| 多线路标签 | 只保留最后一个命中 | 支持 | 支持 |
+| 倍率筛选 | `bl/nx/blnx`，`blnx` 只认 2x | `rateRange` 需配 `addRateLabel` | `bl/nx/blnx` + `rateRange`，单独生效 |
+| 倍率解析 | 正确 | `0.5x 04` 会被读成 4 | **已修复** |
+| 国家表 | 189×4 数组 | `IPLC` 里的 LC 会让南非变圣卢西亚；印度尼西亚被判成印度 | **已修复** |
+| 匹配优先级 | 按表顺序取第一个命中 | 同左 | **中文国名、全称/城市/国旗优先于两字母代码** |
+| 匹配控制 | `abs` / `in` | 无 | `abs` / `in` |
+| 排序 | `blpx` 特殊节点后置 | 按国家表多级排序 | `sort`（国家表）+ `blpx`（后置） |
+| 可扩展标签 | 无 | `customLabel` | **无** |
+
+## 已知限制
+
+- **两个国家代码同时出现、且没有更具体的线索时**，按国家表顺序取靠前的，例如 `NL Netflix-DE` 会判成德国。
+- **`LA` 默认按洛杉矶（美国）**，老挝的代码也是 `LA`，只用代码命名的老挝节点会被判成美国。
+- **国家表不含中国内地**（两个上游都没有）。`成都 CD`、`天津 TJ` 这类「城市 + 拼音代码」的回国节点，会被拼音代码判成别的国家；只写中文城市名（如 `成都 01`）则原样保留。
+- **`clear` 默认会删掉名字里含「备用」「Backup」的节点**。如果你的机场用它们给真实节点命名，需要写 `clear=false`。
+- **不识别中国内地的城市代码与少数地区**（如科索沃）。
+- **倍率写法**：带空格的前缀写法 `x 2`、两边都挨着数字的 `2 X 03` 不识别为倍率。
 
 ## 测试
 
@@ -145,7 +157,7 @@ https://raw.githubusercontent.com/<你的用户名>/<仓库名>/main/rename.js#f
 node test.js
 ```
 
-51 项回归用例，覆盖参数兼容、序号样式、分隔符、过滤、排序、繁体识别、字段保留与参数容错。
+114 项回归用例，覆盖参数兼容、序号样式、分隔符、过滤、倍率筛选与解析精度、排序、识别控制、国家表修正、字段保留与参数容错。
 
 ## 许可证
 
@@ -154,4 +166,5 @@ MIT
 ## 致谢
 
 - [Keywos/rule](https://github.com/Keywos/rule) —— 原版脚本与参数体系
+- [FengNinger/substore_rename_rule](https://github.com/FengNinger/substore_rename_rule) —— Keywos/rule 的分支，`abs`/`in`/`blpx` 语义参考
 - [cwbitz/substore-rename-script](https://github.com/cwbitz/substore-rename-script) —— 国家表、线路表与重组引擎
