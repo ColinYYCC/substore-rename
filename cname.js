@@ -144,7 +144,8 @@ async function operator(e) {
             const cacheds = scriptResourceCache.get(id);
             if (cacheds) {
               if (!onen) {
-                timeout = cd;
+                // 原来这里会把后续所有请求的超时改成 cd(默认 460ms)，
+                // 经节点查询落地本来就慢，超时被压到 460ms 会导致大量节点查询失败、被 removels 删掉
                 onen = true;
                 stops = true;
               }
@@ -314,7 +315,10 @@ async function operator(e) {
             dns && (pk.server = inQcip);
             pk.name = overName;
             pk.qc = inQcip + outQuery;
-          } catch (err) {}
+          } catch (err) {
+            // 处理失败的节点保留原名，避免被 removels 当无效节点静默删掉
+            pk.qc = "keep:" + pk.name + "|" + (pk.server || "") + ":" + (pk.port || "");
+          }
         })
       );
       i += bs;
