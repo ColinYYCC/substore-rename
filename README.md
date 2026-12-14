@@ -2,7 +2,16 @@
 
 **Keywos 参数体系 + cwbitz 识别引擎 + `01` 序号样式**
 
-一个用于 [Sub-Store](https://github.com/sub-store-org/Sub-Store) 的节点重命名脚本。参数层沿用 Keywos/rule 的短参数习惯（`#flag&out=en&name=机场名`），外加 `rateRange` 精确倍率筛选；识别与重组能力来自 cwbitz 的引擎（201 条国家表、19 条线路表），序号输出为 `01`/`02`/`03` 而非 `#1`。
+本仓库有两个脚本，按需选用：
+
+| 脚本 | 做什么 | 联网 | 运行环境 |
+|---|---|---|---|
+| `rename.js` | 看节点名字，识别国家、线路、倍率后重命名 | 不联网 | 任意 Sub-Store 环境 |
+| `cname.js` | 联网查节点真实入口和落地 IP 的归属地，据此重命名 | 联网，结果缓存 48 小时 | **仅 Surge / Loon** |
+
+下面先讲 `rename.js`；`cname.js` 见[这一节](#cnamejs按真实落地重命名)。
+
+一个用于 [Sub-Store](https://github.com/sub-store-org/Sub-Store) 的节点重命名脚本。参数层沿用 Keywos/rule 的短参数习惯（`#flag&out=en&name=机场名`），外加 `rateRange` 精确倍率筛选；识别与重组能力来自 cwbitz 的引擎（201 条国家表、19 条线路表，本脚本另加了一条 CN2），序号输出为 `01`/`02`/`03` 而非 `#1`。
 
 ## 特性
 
@@ -13,27 +22,29 @@
 - **识别优先级合理**：中文国名、英文全称/城市/国旗优先于两字母代码，`台湾 LA` 不会被判成美国，`南非 IPLC` 不会被判成圣卢西亚
 - **对分隔符不敏感**：`香港IPLC`、`IPLC+家宽`、`Hong-Kong`、`🔥香港` 都能识别
 - **识别可控**：`in=` 限定输入来源，`abs=` 调整匹配边界
-- **19 条线路表，支持多线路标签**：`[CN2 GIA|IPLC|家宽]`
+- **20 条线路表，支持多线路标签**：`[CN2 GIA|IPLC|家宽]`；单独的 `CN2` 标为 `CN2`，不再一律标成 `CN2 GIA`
 - **精确倍率筛选**：`rateRange` 支持区间、取反、多区间；倍率解析不会被名字里的序号干扰
 - **两种排序**：`sort` 按国家表顺序，`blpx` 把带倍率/线路的节点后置
 - **无自定义标签**：`blkey` 只把命中的关键词保留在名字末尾
-- **纯本地执行**：无任何网络请求，不上传节点数据；不改动传入的节点对象；正则预编译，500 个节点约 1–2ms
+- **纯本地执行**（仅 `rename.js`）：无任何网络请求，不上传节点数据；不改动传入的节点对象；正则预编译，500 个节点约 1–2ms。`cname.js` 相反，它需要联网查归属地
 
 ## 使用
 
-在 Sub-Store「订阅管理 → 单条订阅 → 脚本操作」中添加脚本链接：
+在 Sub-Store「订阅管理 → 单条订阅 → 脚本操作」中添加脚本链接，直接复制这一行：
 
 ```
-https://raw.githubusercontent.com/<你的用户名>/<仓库名>/main/rename.js
+https://raw.githubusercontent.com/ColinYYCC/substore-rename/main/rename.js
 ```
 
 带参数时，参数以 `#` 开头，多个用 `&` 连接，拼在脚本 URL 之后：
 
 ```
-https://raw.githubusercontent.com/<你的用户名>/<仓库名>/main/rename.js#flag&out=en&name=MyAirport&one
+https://raw.githubusercontent.com/ColinYYCC/substore-rename/main/rename.js#flag&out=en&name=MyAirport&one
 ```
 
 参数值含特殊字符需 URI 编码：`空格` → `%20`，`+` → `%2B`，`>` → `%3E`，`|` → `%7C`。
+
+参数值在交给脚本前已经由 Sub-Store 解码，脚本会再解码一次（与两个上游一致）。所以参数值里无法保留 `%20` 这类编码字样，它们会被再解码，例如 `A%2520B` 最终显示为 `A B`。
 需要绕过 CDN 缓存时在末尾追加 `#noCache`。
 
 ## 参数说明
@@ -49,17 +60,17 @@ https://raw.githubusercontent.com/<你的用户名>/<仓库名>/main/rename.js#f
 | `nf` | 无值 | 兼容保留。机场名本就置顶，不影响结果 |
 | `sn=` | 1–2 字符 | 国家标签与序号间的分隔符，默认空格 |
 | `fgf=` | 任意字符串 | 国旗与后续内容间的分隔符，默认空格 |
-| `blkey=` | `词1+词2` | 保留关键词，支持 `词>新名`；命中的词追加到名字末尾，如 `blkey=GPT%3EChatGPT+IPLC` |
-| `blgd` | 无值 | 保留线路标识（走 19 条线路表） |
+| `blkey=` | `词1+词2` | 保留关键词，支持 `词>新名`；命中的词追加到名字末尾，如 `blkey=GPT%3EChatGPT+IPLC`。不区分大小写（Keywos 区分） |
+| `blgd` | 无值 | 保留线路标识（走 20 条线路表；单独的 `CN2` 标为 `CN2`，`CN2 GIA` 或 `GIA` 标为 `CN2 GIA`） |
 | `bl` | 无值 | 保留倍率标识，如 `3×` |
 | `nx` | 无值 | 只保留 1 倍率与不显示倍率的节点 |
 | `blnx` | 无值 | 只保留高倍率节点（等价 `rateRange=2\|`） |
-| `rateRange=` | 区间表达式 | 精确倍率筛选：`2\|` ≥2，`\|3` ≤3，`1\|2` 闭区间，`!1\|` 取反，多区间用逗号。显式写时优先于 `blnx` |
+| `rateRange=` | 区间表达式 | 精确倍率筛选：`2\|` ≥2，`\|3` ≤3，`1\|2` 闭区间，`!1\|` 取反，多区间用逗号。显式写时优先于 `blnx`。多个区间之间是「或」的关系，`!` 只对它后面那一个区间取反：`!1.5\|,2\|5` 表示小于 1.5 或在 2–5 之间。两个取反区间同时写（如 `!1\|2,!4\|5`）等于不筛选，要排除多段请改用正向区间 |
 | `clear` | 无值 / `false` | 清理信息节点，**默认开启** |
-| `blpx` | 无值 | 带倍率或线路标识的节点后置，其余保持原顺序 |
+| `blpx` | 无值 | 带倍率或线路标识的节点后置，其余保持原顺序；未匹配节点始终排在最后 |
 | `sort` | 无值 | 按国家表顺序分组排序（国家 → 倍率 → 线路） |
-| `nm` | 无值 | 保留未匹配节点。**默认保留**，写 `nm=false` 才丢弃 |
-| `blockquic=` | `on`/`off` | 控制 QUIC 阻止 |
+| `nm` | 无值 | 保留未匹配节点。**默认保留**，写 `nm=false` 才丢弃；保留下来的排在最后 |
+| `blockquic=` | `on`/`off` | 控制 QUIC 阻止，对所有节点生效：`on` 写入 `block-quic`，其余情况（包括不写）一律移除 |
 
 > **`out=en` 输出两字母代码**（Keywos 语义）。需要英文全名请用 `out=quan`。
 >
@@ -67,7 +78,7 @@ https://raw.githubusercontent.com/<你的用户名>/<仓库名>/main/rename.js#f
 >
 > `clear` 的中文关键词里，「群」不会误伤「群岛」；英文关键词按整词匹配，`Plane`、`NextGen` 不会被当成 `plan`、`next`。
 >
-> 已移除的 cwbitz 长参数（`countryLabelType`、`addFlagLabel`、`customLabel`、`sortNodes`、`idxPad` 等）传入不会生效。
+> 已移除的 cwbitz 长参数（`countryLabelType`、`addFlagLabel`、`customLabel`、`sortNodes`、`indexLabelSep` 等）传入不会生效。
 
 ## 示例
 
@@ -149,7 +160,67 @@ https://raw.githubusercontent.com/<你的用户名>/<仓库名>/main/rename.js#f
 - **国家表不含中国内地**（两个上游都没有）。`成都 CD`、`天津 TJ` 这类「城市 + 拼音代码」的回国节点，会被拼音代码判成别的国家；只写中文城市名（如 `成都 01`）则原样保留。
 - **`clear` 默认会删掉名字里含「备用」「Backup」的节点**。如果你的机场用它们给真实节点命名，需要写 `clear=false`。
 - **不识别中国内地的城市代码与少数地区**（如科索沃）。
-- **倍率写法**：带空格的前缀写法 `x 2`、两边都挨着数字的 `2 X 03` 不识别为倍率。
+- **城市名只覆盖表中靠前的少数国家**（美国、日本、英国、德国、法国等）。`Amsterdam`、`Stockholm`、`Warsaw`、`Madrid`、`Toronto` 等不会被识别，只写这些城市名的节点会原样保留。
+- **默认按「包含」关系匹配中文国名**：`内蒙古 01` 会被判成蒙古，`马里兰 01` 会被判成马里。遇到这类名字可以写 `abs=all`。
+- **排序位置**：`sort` 按国家表的先后排列，索马里排在马里前面，巴布亚新几内亚排在几内亚前面。这样排是为了让这两个名字不被「马里」「几内亚」抢走。
+- **倍率写法**：带空格的前缀写法 `x 2`、两边都挨着数字的 `2 X 03` 不识别为倍率。反过来，`x` 后面紧跟数字一律按倍率读取（`香港 x86` 会被读成 86 倍），数字后面跟一个孤立的 `x` 也会（`香港 01 x` 会被读成 1 倍）。
+- **`cname.js` 只能在 Surge / Loon 里跑**：Node 后端（含 Docker 自建）拿不到节点的真实出口 IP，脚本会报错并原样返回节点、不改名。原因见[这一节](#只能在-surge--loon-里跑)。
+
+## `cname.js`：按真实落地重命名
+
+`rename.js` 是看名字猜国家；`cname.js` 是**联网查真实出口**：把请求经由节点发出去，看 IP 归属地，据此改名。
+
+- **能加什么**：入口城市、入口省份、入口运营商（`🅳`电信 `🅻`联通 `🆈`移动 `🅶`广电 `🅲`公司 `🆉`直连）、落地国家或地区、落地运营商、旗帜、游戏标记、倍率
+- **缓存 48 小时**：查过的节点记在本地，不重复请求接口
+- **不带参数时的命名格式**：`美国 01`；入口和落地相同时是 `直连 德国 01`
+
+### 只能在 Surge / Loon 里跑
+
+这是硬限制，不是配置问题。`cname.js` 必须把请求**经由节点**发出去，才能拿到节点的真实出口 IP，而只有 Surge 和 Loon 支持这个能力。
+
+在 Node 后端（含 Docker 自建）上，Sub-Store 会忽略节点参数、从服务器自己把请求发出去，查到的是**你服务器所在地**。所以脚本检测到这类环境时会**明确报错并原样返回节点，不改名**——宁可不动，也不把节点改成错的名字。
+
+### 添加脚本
+
+在 Sub-Store「订阅管理 → 单条订阅 → 脚本操作」中添加，直接复制这一行：
+
+```
+https://raw.githubusercontent.com/ColinYYCC/substore-rename/main/cname.js
+```
+
+带参数（以 `#` 开头，多个用 `&` 连接）：
+
+```
+https://raw.githubusercontent.com/ColinYYCC/substore-rename/main/cname.js#city&iisp&name=一元
+```
+
+常用参数：
+
+| 参数 | 说明 |
+|---|---|
+| `iisp` | 加入口运营商或直连标识 |
+| `city` | 加入口城市 |
+| `sheng` | 加入口省份 |
+| `flag` | 加国家或地区旗帜 |
+| `yisp` | 显示落地运营商名称 |
+| `yw` | 落地归属地用英文缩写 |
+| `game` | 加游戏节点标识 |
+| `bl` | 保留倍率标识 |
+| `snone` | 某地区只有一个节点时不显示序号 |
+| `name=` | 加机场名前缀 |
+| `fgf=` | 入口和落地之间的分隔符，默认空格 |
+| `offtz` | 关闭脚本通知 |
+| `timeout=` | 无缓存时测节点延时的最大超时，默认 2000 毫秒 |
+| `cd=` | 有缓存时的延时阈值，默认 460 毫秒 |
+| `bs=` | 每批处理几个节点，默认 8 |
+| `h=` / `min=` | 缓存有效期，单位小时 / 分钟，默认 48 小时 |
+
+完整参数表在 `cname.js` 文件开头的注释里。
+
+### 缓存怎么清
+
+- **Loon**：配置 → 持久化缓存 → 删除指定数据 → 输入 `sub-store-cached-script-resource`
+- **Surge**：脚本编辑器 → 左下角设置 → `$persistentStore` → 删 `sub-store-cached-script-resource`
 
 ## 测试
 
@@ -157,7 +228,7 @@ https://raw.githubusercontent.com/<你的用户名>/<仓库名>/main/rename.js#f
 node test.js
 ```
 
-114 项回归用例，覆盖参数兼容、序号样式、分隔符、过滤、倍率筛选与解析精度、排序、识别控制、国家表修正、字段保留与参数容错。
+130 项回归用例，覆盖参数兼容、序号样式、分隔符、过滤、倍率筛选与解析精度、排序、识别控制、国家表修正、线路标签、字段保留与参数容错。
 
 ## 许可证
 
@@ -165,6 +236,6 @@ MIT
 
 ## 致谢
 
-- [Keywos/rule](https://github.com/Keywos/rule) —— 原版脚本与参数体系
+- Keywos/rule —— 原版脚本与参数体系（该仓库目前已无法访问）
 - [FengNinger/substore_rename_rule](https://github.com/FengNinger/substore_rename_rule) —— Keywos/rule 的分支，`abs`/`in`/`blpx` 语义参考
 - [cwbitz/substore-rename-script](https://github.com/cwbitz/substore-rename-script) —— 国家表、线路表与重组引擎
