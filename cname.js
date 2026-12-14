@@ -116,7 +116,9 @@ async function operator(e) {
     }
     return e;
   }
-  var bs = iar.bs ? iar.bs : 8;
+  // link 模式下从 URL 解析出的参数都是字符串，直接用会让 i += bs 变成字符串拼接
+  // （0 + "16" 得到 "016"，下一批 slice 的终点变成 "01616"），分批数量就乱了
+  var bs = parseInt(iar.bs, 10) || 8;
   const ein = e.length;
 /**
  * delog()  debug:boolean  console.log
