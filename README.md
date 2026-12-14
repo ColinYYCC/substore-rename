@@ -174,6 +174,16 @@ https://raw.githubusercontent.com/ColinYYCC/substore-rename/main/rename.js#flag&
 - **缓存 48 小时**：查过的节点记在本地，不重复请求接口
 - **不带参数时的命名格式**：`美国 01`；入口和落地相同时是 `直连 德国 01`
 
+### 它做的三件事
+
+1. **查真实落地**：把请求经由这个节点发出去，问 ip-api 它的出口 IP 在哪个国家/城市；入口则用阿里 DNS 解析节点服务器域名，再查归属地
+2. **去重**：按「入口 IP + 落地 IP」去重，相同的只保留第一个节点
+3. **重命名**：用查到的落地、入口信息生成名字，同一地区再依次编号（`香港 01`、`香港 02`）
+
+### 查不到结果的节点怎么办
+
+**保留原名，不会被删。** 查询超时或接口失败时，节点保留原来的名字并加一个序号，例如 `🇯🇵日本东京1号 01`。
+
 ### 只能在 Surge / Loon 里跑
 
 这是硬限制，不是配置问题。`cname.js` 必须把请求**经由节点**发出去，才能拿到节点的真实出口 IP，而只有 Surge 和 Loon 支持这个能力。
@@ -194,6 +204,12 @@ https://raw.githubusercontent.com/ColinYYCC/substore-rename/main/cname.js
 https://raw.githubusercontent.com/ColinYYCC/substore-rename/main/cname.js#city&iisp&name=一元
 ```
 
+**节点多的时候加上 `#bs=48`。** Sub-Store 的预览/生成接口大约 20 秒会断开，节点上百个时用默认的 `bs=8` 会跑不完；实测 143 个节点用 `#bs=48` 约 18 秒跑完：
+
+```
+https://raw.githubusercontent.com/ColinYYCC/substore-rename/main/cname.js#bs=48
+```
+
 常用参数：
 
 | 参数 | 说明 |
@@ -210,9 +226,10 @@ https://raw.githubusercontent.com/ColinYYCC/substore-rename/main/cname.js#city&i
 | `name=` | 加机场名前缀 |
 | `fgf=` | 入口和落地之间的分隔符，默认空格 |
 | `offtz` | 关闭脚本通知 |
-| `timeout=` | 无缓存时测节点延时的最大超时，默认 2000 毫秒 |
-| `cd=` | 有缓存时的延时阈值，默认 460 毫秒 |
-| `bs=` | 每批处理几个节点，默认 8 |
+| `timeout=` | 每次接口请求的超时上限，默认 2000 毫秒 |
+| `cd=` | 设成小于 1 时，有缓存就直接读缓存、不再请求接口；默认 460 |
+| `bs=` | 每批处理几个节点，默认 8；节点多可调大（如 `48`） |
+| `debug` | 输出每个节点的查询原始结果，配合「后端日志」排查用 |
 | `h=` / `min=` | 缓存有效期，单位小时 / 分钟，默认 48 小时 |
 
 完整参数表在 `cname.js` 文件开头的注释里。
