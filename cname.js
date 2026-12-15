@@ -442,6 +442,14 @@ function sleep(e) {
 }
 
 let apiRead = 0,apiw = 0;
+// 查询失败的节点也记一段短期失败缓存：否则每次生成/同步都会对坏节点重查上百个请求，把 Loon 的脚本请求队列占满，后面的 Gist 上传会被拖到超时
+const FAIL_CACHE_TTL = 15 * 60 * 1000;
+const isFailedCache = (v) => !!(v && v.__cnameFailed);
+const markFailedCache = (key, error) => {
+  try {
+    scriptResourceCache.set(key, { __cnameFailed: true, msg: String((error && error.message) || error || 'failed') }, FAIL_CACHE_TTL);
+  } catch (e) {}
+};
 const outipApi = new Map();
 async function OUTIA(e) {
   const t = getid(e);
@@ -450,6 +458,7 @@ async function OUTIA(e) {
   
   const cached = scriptResourceCache.get(t);
   if (cached) {
+    if (isFailedCache(cached)) throw new Error(cached.msg || 'cached failure');
     apiRead++;
     return cached;
   }
@@ -477,6 +486,7 @@ async function OUTIA(e) {
             delog(e.name+"-> [outipApi超时查询次数] "+reTry)
             return getHttp(reTry + 1);
         } else {
+            markFailedCache(t, error);
             throw error;
         }
       }
@@ -507,7 +517,10 @@ async function AliD(e) {
     if (ali.has(t)) return ali.get(t);
 
     const cached = scriptResourceCache.get(t);
-    if (cached) return cached;
+    if (cached) {
+      if (isFailedCache(cached)) throw new Error(cached.msg || 'cached failure');
+      return cached;
+    }
 
     const maxRE = 2;
     const url = `http://223.5.5.5/resolve?name=${e}&type=A&short=1`;
@@ -531,6 +544,7 @@ async function AliD(e) {
           delog(e + " [->Ali超时查询次数] " + reTry);
           return getHttp(reTry + 1);
         } else {
+          markFailedCache(t, error);
           throw error;
         }
       }
@@ -559,7 +573,10 @@ async function SPEC(e) {
 
 
   const cached = scriptResourceCache.get(n);
-  if (cached) return cached;
+  if (cached) {
+    if (isFailedCache(cached)) throw new Error(cached.msg || 'cached failure');
+    return cached;
+  }
   
   const maxRE = 2;
   const url = `https://api-v${keyp}${keypr}.cn/ip?ip=${e}`;
@@ -586,6 +603,7 @@ async function SPEC(e) {
         delog(e + "-> [SP超时查询次数] " + reTry);
         return getHttp(reTry + 1);
       } else {
+        markFailedCache(n, error);
         throw error;
       }
     }
@@ -609,7 +627,10 @@ async function INIA(e) {
    if (inipApi.has(t)) return inipApi.get(t);
    
    const cached = scriptResourceCache.get(t);
-   if (cached) return cached;
+   if (cached) {
+     if (isFailedCache(cached)) throw new Error(cached.msg || 'cached failure');
+     return cached;
+   }
    
    const maxRE = 2;
    const url = `http://ip-api.com/json/${e}?lang=zh-CN&fields=status,message,country,city,query,regionName`;
@@ -634,6 +655,7 @@ async function INIA(e) {
              delog(e+"-> [inipApi超时查询次数] "+reTry)
              return getHttp(reTry + 1);
            } else {
+             markFailedCache(t, error);
              throw error;
            }
          }
