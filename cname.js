@@ -449,8 +449,8 @@ function sleep(e) {
 }
 
 let apiRead = 0,apiw = 0;
-// 查询失败的节点也记一段短期失败缓存（2 小时）：否则每次生成/同步都会对坏节点重查上百个请求，把 Loon 的脚本请求队列占满，后面的 Gist 上传会被拖到超时
-const FAIL_CACHE_TTL = 2 * 60 * 60 * 1000;
+// 查询失败的节点也记一段失败缓存（24 小时）：否则每次生成/同步都会对坏节点重查上百个请求，把 Loon 的脚本请求队列占满，后面的 Gist 上传会被拖到超时
+const FAIL_CACHE_TTL = 24 * 60 * 60 * 1000;
 const isFailedCache = (v) => !!(v && v.__cnameFailed);
 const markFailedCache = (key, error) => {
   try {
