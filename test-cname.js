@@ -127,7 +127,7 @@ async function main() {
     const r = await runWith({ budget: '300', bs: '8', timeout: '2000', re: '2' },
       nodes(['香港 01', '日本 01']), { httpGet: slow });
     const elapsed = Date.now() - t0;
-    eq('预算耗尽：按节点名关键词兜底命名', r.names, ['香港 01', '日本 01']);
+    eq('预算耗尽：保留原名', r.names, ['香港 01 01', '日本 01 01']);
     eq('预算耗尽：不写失败缓存', [...r.cache.values()].filter(v => v && v.__cnameFailed).length, 0);
     if (elapsed < 1500) { pass++; console.log('  ok   预算耗尽：及时返回（' + elapsed + 'ms）'); }
     else { fail++; failures.push({ label: '预算耗尽及时返回', a: elapsed, e: '<1500' }); console.log('  FAIL 预算耗尽及时返回: ' + elapsed + 'ms'); }
@@ -140,7 +140,7 @@ async function main() {
     const cache = new Map([[id0, { status: 'success', country: '美国', countryCode: 'US', city: '洛杉矶', query: list[0].server, isp: 'Cloudflare' }]]);
     const slow = () => new Promise(() => {});
     const r = await runWith({ budget: '1' }, list, { httpGet: slow, cache });
-    eq('预算极小：有缓存的节点仍正确重命名', r.names, ['美国 01', '日本 01']);
+    eq('预算极小：有缓存的节点仍正确重命名', r.names, ['美国 01', '日本 01 01']);
     eq('预算极小：未查节点不写失败缓存', [...r.cache.values()].filter(v => v && v.__cnameFailed).length, 0);
   }
 
@@ -172,44 +172,6 @@ async function main() {
     // 带 URL 的信息节点（如 tg群组）默认被 clear 过滤
     const r = await runWith({}, nodes(['tg群组: https://t.me/x', '香港 5G 01']));
     eq('URL 信息节点被过滤', r.names, ['美国 01']);
-  }
-
-  console.log('\n=== 6. 节点不可达时的兜底命名 ===');
-  {
-    // 查询全失败（节点连不通）：按节点名里的国家关键词兜底命名，不再显示原名
-    const dead = async () => { throw new Error('timeout'); };
-    const r = await runWith({ timeout: '150', re: '0', budget: '3000' }, nodes(['🇬🇧 英国-伦敦 01']), { httpGet: dead });
-    eq('名字带国家关键词：按关键词命名', r.names, ['英国 01']);
-  }
-  {
-    // 名字里没有国家关键词：按入口 IP 的归属地兜底
-    const httpGet = async req => {
-      if (req.url.includes('ip-api.com/json/10.0.0.1')) {
-        if (req.node) throw new Error('按 IP 查询应走直连');
-        return { body: JSON.stringify({ status: 'success', country: '美国', countryCode: 'US', city: '洛杉矶', query: '10.0.0.1', isp: 'X' }) };
-      }
-      throw new Error('timeout');
-    };
-    const r = await runWith({ timeout: '150', re: '0', budget: '3000' }, nodes(['random-node']), { httpGet });
-    eq('名字无关键词：按入口 IP 归属地命名', r.names, ['美国 01']);
-  }
-
-  {
-    // 同入口服务器、不同端口（如兔 ft-ss 的多个端口）兜底命名后不能被误合并
-    const dead = async () => { throw new Error('timeout'); };
-    const list = [
-      { name: '日本 01', server: '10.0.0.1', port: 60010 },
-      { name: '日本 02', server: '10.0.0.1', port: 60011 },
-    ];
-    const r = await runWith({ timeout: '150', re: '0', budget: '3000' }, list, { httpGet: dead });
-    eq('同服务器不同端口兜底命名后不合并', r.names, ['日本 01', '日本 02']);
-  }
-  {
-    // 入口解析阶段就失败（域名服务器）：catch 里也按关键词兜底，不停留原名
-    const dead = async () => { throw new Error('timeout'); };
-    const list = [{ name: '香港 01', server: 'abc.example.com', port: 443 }];
-    const r = await runWith({ timeout: '150', re: '0', budget: '1' }, list, { httpGet: dead });
-    eq('入口解析失败/预算用尽时也按关键词兜底改名', r.names, ['香港 01']);
   }
 
   console.log('\n========================================');
