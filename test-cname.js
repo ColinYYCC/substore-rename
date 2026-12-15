@@ -174,6 +174,35 @@ async function main() {
     eq('URL 信息节点被过滤', r.names, ['美国 01']);
   }
 
+  console.log('\n=== 6. dropfail 丢弃失败节点 ===');
+  {
+    // 默认不开 dropfail：查询失败保留原名+序号
+    const dead = async () => { throw new Error('timeout'); };
+    const r = await runWith({ timeout: '150', re: '0' }, nodes(['香港 01']), { httpGet: dead });
+    eq('默认：查询失败保留原名+序号', r.names, ['香港 01 01']);
+  }
+  {
+    // dropfail=1：查询失败节点被丢弃
+    const dead = async () => { throw new Error('timeout'); };
+    const r = await runWith({ dropfail: '1', timeout: '150', re: '0' }, nodes(['香港 01', '日本 01']), { httpGet: dead });
+    eq('dropfail=1：失败节点丢弃', r.names, []);
+  }
+  {
+    // dropfail=1：命中失败缓存（之前失败记下的）也直接丢弃
+    const list = nodes(['香港 01']);
+    const probe = await runWith({}, [], {});
+    const id0 = probe.getid(list[0]);
+    const cache = new Map([[id0, { __cnameFailed: true, msg: 'cached failure' }]]);
+    const r = await runWith({ dropfail: '1' }, list, { cache });
+    eq('dropfail=1：失败缓存节点直接丢弃', r.names, []);
+  }
+  {
+    // dropfail=1：时间预算不够没来得及查的节点不算失败，不能丢
+    const slow = () => new Promise(() => {});
+    const r = await runWith({ dropfail: '1', budget: '100', timeout: '2000' }, nodes(['香港 01']), { httpGet: slow });
+    eq('dropfail=1：预算没来得及查的节点不丢', r.names, ['香港 01 01']);
+  }
+
   console.log('\n========================================');
   console.log('通过 ' + pass + ' 项，失败 ' + fail + ' 项');
   if (fail) process.exitCode = 1;

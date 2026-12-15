@@ -51,6 +51,7 @@
 [timeout=]  每次接口请求的超时上限，默认2000ms；
 [re=]       查询失败后的重试次数，默认2；同步场景建议设0（不重试，避免被慢节点拖到超时）；
 [budget=]   总耗时预算（毫秒），默认 7000；用完后剩余节点保留原名、不查也不写缓存，下次再查；传 0 = 不限时；
+[dropfail]  设为 1/true 时丢弃查询失败的节点（默认关闭：保留原名+序号）；被时间预算跳过的节点不丢；
 [cd=]       设成小于1时，有缓存就直接读缓存、不再请求接口；默认460；
 
 # 其他参数
@@ -90,6 +91,13 @@ const budget = (() => {
   if (iar.budget === undefined || iar.budget === null || String(iar.budget).trim() === '') return 7000;
   const n = Number(iar.budget);
   return Number.isFinite(n) && n > 0 ? n : 0;
+})();
+
+// dropfail：设为 1/true 时，把查询失败（节点连不上/超时）的节点直接丢弃；默认关闭=保留原名+序号。
+// 因时间预算没来得及查的节点不算失败，不会被丢弃。
+const dropfail = (() => {
+  if (iar.dropfail === undefined || iar.dropfail === null || String(iar.dropfail).trim() === '') return false;
+  return !/^(false|0|off|no)$/i.test(String(iar.dropfail).trim());
 })();
 let deadlineAt = Infinity;
 // 每次查询的实际超时必须受剩余预算约束，否则单个慢查询会把总时长拖过预算
@@ -267,6 +275,7 @@ async function operator(e) {
     let nextIdx = 0;
     let done = 0;
     let budgetSkipped = 0;
+    let dropped = 0;
     const processNode = async (pk) => {
       try {
         let keyover = [], Yserver = pk.server,luodi = "",inQcip = "",nxx = "",adflag = "",
@@ -399,9 +408,16 @@ async function operator(e) {
         pk.name = overName;
         pk.qc = inQcip + outQuery;
       } catch (err) {
-        // 处理失败的节点保留原名，避免被 removels 当无效节点静默删掉
-        if (Date.now() >= deadlineAt || /budget/i.test(String((err && err.message) || err))) budgetSkipped++;
-        pk.qc = "keep:" + pk.name + "|" + (pk.server || "") + ":" + (pk.port || "");
+        // 处理失败的节点：dropfail 开启时丢弃（不再输出原名+序号）；默认保留原名，避免被 removels 当无效节点静默删掉。
+        // 时间预算用尽导致的没查（budget/预算超时）不算失败，无论 dropfail 与否都保留原名，下次运行再查。
+        const skippedByBudget = Date.now() >= deadlineAt || /budget|cache miss/i.test(String((err && err.message) || err));
+        if (skippedByBudget) budgetSkipped++;
+        if (dropfail && !skippedByBudget) {
+          dropped++;
+          pk.qc = "drop:" + (pk.server || "") + ":" + (pk.port || "") + "#" + (pk.name || "");
+        } else {
+          pk.qc = "keep:" + pk.name + "|" + (pk.server || "") + ":" + (pk.port || "");
+        }
       }
     };
     const runWorker = async () => {
@@ -416,6 +432,10 @@ async function operator(e) {
     await Promise.all(
       Array.from({ length: Math.max(1, Math.min(bs, e.length)) }, runWorker)
     );
+    if (dropped > 0) {
+      e = e.filter((pk) => !(pk.qc && String(pk.qc).indexOf("drop:") === 0));
+      klog(`dropfail 开启：已丢弃 ${dropped} 个查询失败的节点`);
+    }
     if (budgetSkipped > 0) klog(`时间预算已到，跳过 ${budgetSkipped} 个需要联网查询的节点（保留原名、未写失败缓存）`);
     // cs++;
     e = removels(e);
