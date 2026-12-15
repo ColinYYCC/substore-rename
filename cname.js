@@ -114,7 +114,8 @@ let TIMEDKEY = $.read(EXPIRATION_KEY);
 // next/left/support/group/群，也不收旧版的 \d\s?g（会误删「香港 5G」这类节点）
 const INVALID_LABELS = [
   "(?:套餐|到期|过期|已用|剩余|有效|版本|失联|官网|官方|网址|网站|官址|备用|客服|获取|订阅|流量|下次|联系|邮箱|工单|拉取|邀请|返利|循环|禁止|使用|国内|国际|国外|贩卖|倒卖|防止)",
-  "(?:\\b(?:plans?|expir\\w*|used|totals?|valid\\w*|official|websites?|backups?|subscription|traffic|contacts?|emails?|use|tickets?)\\b|⏳|📅)"
+  "(?:\\b(?:plans?|expir\\w*|used|totals?|valid\\w*|official|websites?|backups?|subscription|traffic|contacts?|emails?|use|tickets?)\\b|⏳|📅)",
+  "(?:https?://|t\\.me/)"
 ];
 const invalidRegs = INVALID_LABELS.map(pattern => new RegExp(pattern, "i"));
 
@@ -300,7 +301,7 @@ async function operator(e) {
         debug && (pk.keyoutld = outip);
         delog("落地信息 " + JSON.stringify(outip))
 
-        luodi = (outUsq === "中国") ? outCity : (yw ? outUs : outUsq);
+        luodi = (outUsq === "中国") ? outCity : (yw ? outUs : (COUNTRY_ZH[outUs] || outUsq));
         let btip = outQuery !== inServer
 
         if (btip) {
@@ -464,8 +465,10 @@ function sleep(e) {
 }
 
 let apiRead = 0,apiw = 0;
-// 查询失败的节点也记一段失败缓存（24 小时）：否则每次生成/同步都会对坏节点重查上百个请求，把 Loon 的脚本请求队列占满，后面的 Gist 上传会被拖到超时
-const FAIL_CACHE_TTL = 24 * 60 * 60 * 1000;
+// 查询失败的节点也记一段短期失败缓存（2 小时），过期后会再重试：否则每次生成/同步都会对坏节点重查上百个请求，把 Loon 的脚本请求队列占满，后面的 Gist 上传会被拖到超时
+const FAIL_CACHE_TTL = 2 * 60 * 60 * 1000;
+// countryCode -> 标准中文名（取自 rename.js 的国家表，保持一致；用于修正 ip-api 偶发的英文/生僻译名，如 South Korea、德意志联邦共和国）
+const COUNTRY_ZH = {"HK":"香港","US":"美国","TW":"台湾","JP":"日本","KR":"韩国","SG":"新加坡","IN":"印度","TH":"泰国","AE":"阿联酋","MY":"马来西亚","ID":"印度尼西亚","GB":"英国","DE":"德国","FR":"法国","CH":"瑞士","TR":"土耳其","AU":"澳大利亚","NZ":"新西兰","BY":"白俄罗斯","RU":"俄罗斯","AF":"阿富汗","AX":"奥兰群岛","AL":"阿尔巴尼亚","DZ":"阿尔及利亚","AD":"安道尔","AO":"安哥拉","AR":"阿根廷","AM":"亚美尼亚","AT":"奥地利","AZ":"阿塞拜疆","BH":"巴林","BD":"孟加拉","BB":"巴巴多斯","BE":"比利时","BZ":"伯利兹","BJ":"贝宁","BM":"百慕达","BT":"不丹","BO":"玻利维亚","BA":"波斯尼亚和黑塞哥维那","BW":"博茨瓦纳","BR":"巴西","VG":"英属维京群岛","BN":"文莱","BG":"保加利亚","BF":"布基纳法索","BI":"布隆迪","KH":"柬埔寨","CM":"喀麦隆","CA":"加拿大","CV":"佛得角","KY":"开曼群岛","CF":"中非共和国","TD":"乍得","CL":"智利","CO":"哥伦比亚","KM":"科摩罗","CD":"刚果(金)","CG":"刚果(布)","CR":"哥斯达黎加","CI":"科特迪瓦","HR":"克罗地亚","CU":"古巴","CW":"库拉索","CY":"塞浦路斯","CZ":"捷克","DK":"丹麦","DJ":"吉布提","DO":"多米尼加","EC":"厄瓜多尔","EG":"埃及","SV":"萨尔瓦多","GQ":"赤道几内亚","ER":"厄立特里亚","EE":"爱沙尼亚","SZ":"斯威士兰","ET":"埃塞俄比亚","FO":"法罗群岛","FJ":"斐济","FI":"芬兰","GA":"加蓬","GM":"冈比亚","GE":"格鲁吉亚","GH":"加纳","GI":"直布罗陀","GR":"希腊","GL":"格陵兰","GU":"关岛","GT":"危地马拉","PG":"巴布亚新几内亚","GN":"几内亚","GY":"圭亚那","HT":"海地","HN":"洪都拉斯","HU":"匈牙利","IS":"冰岛","IR":"伊朗","IQ":"伊拉克","IE":"爱尔兰","IM":"马恩岛","IL":"以色列","IT":"意大利","JM":"牙买加","JO":"约旦","KZ":"哈萨克斯坦","KE":"肯尼亚","KW":"科威特","KG":"吉尔吉斯斯坦","LA":"老挝","LV":"拉脱维亚","LB":"黎巴嫩","LS":"莱索托","LR":"利比里亚","LY":"利比亚","LI":"列支敦士登","LT":"立陶宛","LU":"卢森堡","MO":"澳门","MK":"北马其顿","MG":"马达加斯加","MW":"马拉维","MV":"马尔代夫","SO":"索马里","ML":"马里","MT":"马耳他","MH":"马绍尔群岛","MR":"毛里塔尼亚","MU":"毛里求斯","MX":"墨西哥","FM":"密克罗尼西亚","MD":"摩尔多瓦","MC":"摩纳哥","MN":"蒙古","ME":"黑山","MA":"摩洛哥","MZ":"莫桑比克","MM":"缅甸","NA":"纳米比亚","NP":"尼泊尔","NL":"荷兰","NI":"尼加拉瓜","NE":"尼日尔","NG":"尼日利亚","KP":"朝鲜","NO":"挪威","OM":"阿曼","PK":"巴基斯坦","PW":"帕劳","PS":"巴勒斯坦","PA":"巴拿马","PY":"巴拉圭","PE":"秘鲁","PH":"菲律宾","PL":"波兰","PT":"葡萄牙","PR":"波多黎各","QA":"卡塔尔","RE":"留尼汪","RO":"罗马尼亚","RW":"卢旺达","SM":"圣马力诺","KN":"圣基茨和尼维斯","LC":"圣卢西亚","VC":"圣文森特和格林纳丁斯","SA":"沙特阿拉伯","SN":"塞内加尔","RS":"塞尔维亚","SC":"塞舌尔","SL":"塞拉利昂","SK":"斯洛伐克","SI":"斯洛文尼亚","SB":"所罗门群岛","ZA":"南非","SS":"南苏丹","ES":"西班牙","LK":"斯里兰卡","SD":"苏丹","SR":"苏里南","SE":"瑞典","SY":"叙利亚","TJ":"塔吉克斯坦","TZ":"坦桑尼亚","TL":"东帝汶","TG":"多哥","TO":"汤加","TT":"特立尼达和多巴哥","TN":"突尼斯","TM":"土库曼斯坦","VI":"美属维京群岛","UG":"乌干达","UA":"乌克兰","UY":"乌拉圭","UZ":"乌兹别克斯坦","VU":"瓦努阿图","VA":"梵蒂冈","VE":"委内瑞拉","VN":"越南","EH":"西撒哈拉","YE":"也门","ZM":"赞比亚","ZW":"津巴布韦"};
 const isFailedCache = (v) => !!(v && v.__cnameFailed);
 const markFailedCache = (key, error) => {
   try {
@@ -491,7 +494,35 @@ async function OUTIA(e) {
     return cached;
   }
         const url = `http://ip-api.com/json?lang=zh-CN&fields=status,message,country,countryCode,city,query,isp`;
-    
+
+    // 备用通道：经节点访问 ipify 取出口 IP（不依赖 ip-api 经节点能通），再直连 ip-api 按 IP 查归属（返回字段与主通道一致）
+    const fallbackOut = async () => {
+      if (Date.now() >= deadlineAt) return null;
+      let fr;
+      try { fr = ProxyUtils.produce([e], target); } catch (err) { return null; }
+      const t1 = Math.max(200, Math.min(1500, effTimeout()));
+      let exitIp;
+      try {
+        const resp = await Promise.race([
+          $.http.get({ url: "http://api.ipify.org", node: fr, timeout: t1 }),
+          new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), t1 + 100))
+        ]);
+        exitIp = String((resp && resp.body) || "").trim();
+      } catch (err) { return null; }
+      if (!/^[0-9a-fA-F:.]{3,45}$/.test(exitIp)) return null;
+      if (Date.now() >= deadlineAt) return null;
+      const t2 = effTimeout();
+      try {
+        const resp2 = await Promise.race([
+          $.http.get({ url: `http://ip-api.com/json/${encodeURIComponent(exitIp)}?lang=zh-CN&fields=status,message,country,countryCode,city,query,isp`, timeout: t2 }),
+          new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), t2 + 100))
+        ]);
+        const data2 = JSON.parse(resp2.body);
+        if (data2 && data2.status === "success") return data2;
+      } catch (err) {}
+      return null;
+    };
+
     const getHttp = async (reTry) => {
       try {
         if (Date.now() >= deadlineAt) throw new Error("budget exhausted");
@@ -515,6 +546,13 @@ async function OUTIA(e) {
             delog(e.name+"-> [outipApi超时查询次数] "+reTry)
             return getHttp(reTry + 1);
         } else {
+            try {
+              const fb = await fallbackOut();
+              if (fb) {
+                scriptResourceCache.set(t, fb);
+                return fb;
+              }
+            } catch (err2) {}
             cacheFailed(t, error);
             throw error;
         }

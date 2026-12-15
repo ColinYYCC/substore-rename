@@ -144,6 +144,36 @@ async function main() {
     eq('预算极小：未查节点不写失败缓存', [...r.cache.values()].filter(v => v && v.__cnameFailed).length, 0);
   }
 
+  console.log('\n=== 5. 落地查询备用通道、国家名规范化、URL 信息节点过滤 ===');
+  {
+    // 主通道（经节点 ip-api）失败 → 经节点 ipify 拿出口 IP → 直连 ip-api 按 IP 查归属
+    const httpGet = async req => {
+      if (req.url.includes('api.ipify.org')) {
+        if (!req.node) throw new Error('ipify 应该经节点');
+        return { body: '10.0.0.1' };
+      }
+      if (req.url.includes('ip-api.com/json/10.0.0.1')) {
+        if (req.node) throw new Error('按 IP 查询应走直连');
+        return { body: JSON.stringify({ status: 'success', country: '韩国', countryCode: 'KR', city: '仁川', query: '10.0.0.1', isp: 'X' }) };
+      }
+      throw new Error('timeout');
+    };
+    const r = await runWith({ timeout: '150', re: '0', budget: '3000' }, nodes(['香港 01']), { httpGet });
+    eq('主通道失败时走备用通道仍能重命名', r.names, ['韩国 01']);
+  }
+  {
+    // 国家名规范化：ip-api 偶发英文/生僻译名时按 countryCode 转标准中文名
+    const g1 = async () => ({ body: JSON.stringify({ status: 'success', country: 'South Korea', countryCode: 'KR', city: 'Incheon', query: '10.0.0.1', isp: 'X' }) });
+    eq('country=South Korea → 韩国', (await runWith({}, nodes(['香港 01']), { httpGet: g1 })).names, ['韩国 01']);
+    const g2 = async () => ({ body: JSON.stringify({ status: 'success', country: '德意志联邦共和国', countryCode: 'DE', city: 'Frankfurt', query: '10.0.0.1', isp: 'X' }) });
+    eq('country=德意志联邦共和国 → 德国', (await runWith({}, nodes(['香港 01']), { httpGet: g2 })).names, ['德国 01']);
+  }
+  {
+    // 带 URL 的信息节点（如 tg群组）默认被 clear 过滤
+    const r = await runWith({}, nodes(['tg群组: https://t.me/x', '香港 5G 01']));
+    eq('URL 信息节点被过滤', r.names, ['美国 01']);
+  }
+
   console.log('\n========================================');
   console.log('通过 ' + pass + ' 项，失败 ' + fail + ' 项');
   if (fail) process.exitCode = 1;
