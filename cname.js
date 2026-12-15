@@ -24,7 +24,7 @@
 # 图标参数
 [game]      增加游戏节点标识；
 [flag]      增加国家或地区的旗帜标识，默认无此参数；
-[bl]        保留倍率标识；
+[bl]        保留倍率标识（如 0.5×，支持 x0.2、ˣ² 等写法）；
 [snone]     清理某地区内只有一个节点的序号；
 
 # 分隔符参数
@@ -40,6 +40,7 @@
 [dnsjx]     将节点域名解析为IP，普通用户不建议使用；
 
 # 逻辑参数
+[clear]     清理信息节点，默认开启；写 clear=false 关闭；
 [bs=]       每批处理几个节点，默认8；节点较多或后端接口有时限时可调大，如 bs=48；
 
 # 缓存参数
@@ -67,8 +68,10 @@ Surge需要进入[脚本编辑器]→左下角[设置]→[$persistentStore]  [su
 
 const $ = $substore;
 const iar = $arguments;
-let FGF = iar.fgf == undefined ? " " : decodeURI(iar.fgf),FGFS = FGF,debug = iar.debug;
+const FGF = iar.fgf == undefined ? " " : decodeURI(iar.fgf),FGFS = FGF,debug = iar.debug;
 const { yw, bl, iisp, yisp, yun, city, flag, game, yuan, sheng, offtz, snone: numone} = iar;
+// 信息节点过滤：默认开启，clear=false / 0 / off / no 关闭（与 rename.js 一致）
+const clear = iar.clear === undefined ? true : !/^(false|0|off|no)$/i.test(String(iar.clear).trim());
 const h = iar.h ? decodeURI(iar.h) : "",min = iar.min ? decodeURI(iar.min) : "",tzname = iar.tz ? decodeURI(iar.tz) : "",firstN = iar.name ? decodeURI(iar.name) : "";
 const XHFGF = iar.sn == undefined ? " " : decodeURI(iar.sn),{ isLoon: isLoon, isSurge: isSurge } = $substore.env, dns = iar.dnsjx,target = isLoon ? "Loon" : isSurge ? "Surge" : undefined,keypr= "peedtest";
 let cd = iar.cd ? iar.cd : 460, timeout = iar.timeout ? iar.timeout : 2000, writet = "", innum = 1728e5, loontrue = false, onen = false, Sue = false
@@ -87,7 +90,65 @@ if (min !== "") {
   writet = $.write(JSON.stringify(innum), EXPIRATION_KEY);
 }
 let TIMEDKEY = $.read(EXPIRATION_KEY);
-const nlc =/邀请|返利|循环|官网|客服|网站|网址|获取|订阅|流量|到期|禁止|下次|使用|版本|官址|备用|到期|过期|已用|国内|国际|国外|联系|邮箱|工单|贩卖|倒卖|防止|(\b(USE|USED|TOTAL|EXPIRE|EMAIL)\b)|\d\s?g/i;
+// 信息节点关键词：与 rename.js 的 INVALID_LABELS 同源，改动时两边对照。
+// 这里保留了 cname.js 原来多出来的词（邀请、返利、循环等）；不收容易误判正常节点名的
+// next/left/support/group/群，也不收旧版的 \d\s?g（会误删「香港 5G」这类节点）
+const INVALID_LABELS = [
+  "(?:套餐|到期|过期|已用|剩余|有效|版本|失联|官网|官方|网址|网站|官址|备用|客服|获取|订阅|流量|下次|联系|邮箱|工单|拉取|邀请|返利|循环|禁止|使用|国内|国际|国外|贩卖|倒卖|防止)",
+  "(?:\\b(?:plans?|expir\\w*|used|totals?|valid\\w*|official|websites?|backups?|subscription|traffic|contacts?|emails?|use|tickets?)\\b|⏳|📅)"
+];
+const invalidRegs = INVALID_LABELS.map(pattern => new RegExp(pattern, "i"));
+
+// 倍率解析与 rename.js 同源：支持上标（ˣ²）、前缀（x0.2）、数字在前（0.5x / 3倍）；
+// cname 额外保留了旧版就支持的「倍率2」「倍率 2」写法，改动时两边对照
+const RATE_LABELS = [
+  { num: "1", alias: ["ˣ¹", "¹ˣ"] },
+  { num: "2", alias: ["ˣ²", "²ˣ"] },
+  { num: "3", alias: ["ˣ³", "³ˣ"] },
+  { num: "4", alias: ["ˣ⁴", "⁴ˣ"] },
+  { num: "5", alias: ["ˣ⁵", "⁵ˣ"] },
+  { num: "6", alias: ["ˣ⁶", "⁶ˣ"] },
+  { num: "7", alias: ["ˣ⁷", "⁷ˣ"] },
+  { num: "8", alias: ["ˣ⁸", "⁸ˣ"] },
+  { num: "9", alias: ["ˣ⁹", "⁹ˣ"] },
+  { num: "10", alias: ["ˣ¹⁰", "¹⁰ˣ"] },
+  { num: "20", alias: ["ˣ²⁰", "²⁰ˣ"] },
+  { num: "30", alias: ["ˣ³⁰", "³⁰ˣ"] },
+  { num: "40", alias: ["ˣ⁴⁰", "⁴⁰ˣ"] },
+  { num: "50", alias: ["ˣ⁵⁰", "⁵⁰ˣ"] },
+];
+// 上标写法按别名长度降序匹配，避免「ˣ²⁰」被「ˣ²」抢先读成 2
+const RATE_MATCHERS = RATE_LABELS.map(rate => {
+  const aliases = rate.alias.filter(Boolean);
+  return {
+    num: Number(rate.num),
+    res: aliases.map(alias => new RegExp(alias, "iu")),
+    len: Math.max(...aliases.map(alias => alias.length))
+  };
+}).sort((a, b) => b.len - a.len);
+
+function matchRateLabel(nodeName) {
+  if (nodeName == null) return null;
+  nodeName = String(nodeName);
+  for (const rate of RATE_MATCHERS) {
+    for (const re of rate.res) {
+      if (re.test(nodeName)) return rate.num;
+    }
+  }
+  // 数字紧跟倍率符号：0.5x / 2x / 3倍（先于其它写法，避免「0.5x 04」被读成 4）
+  let m = nodeName.match(/(\d+(?:\.\d+)?)[×xX倍]/);
+  if (m) return Number(m[1]);
+  // 倍率符号紧跟数字：x0.2 / ×1.5；符号前不能是字母或数字
+  m = nodeName.match(/(?:^|[^A-Za-z0-9])[×xX](\d+(?:\.\d+)?)/);
+  if (m) return Number(m[1]);
+  // 数字与符号之间有空格：2 x；符号后不能再跟数字，排除「01 x2」
+  m = nodeName.match(/(\d+(?:\.\d+)?)\s+[×xX倍](?!\s*\d)/);
+  if (m) return Number(m[1]);
+  // 旧版 cname 就支持的写法：倍率2 / 倍率:2 / 倍率 2（rename.js 没有这条）
+  m = nodeName.match(/倍率\s*[:：]?\s*(\d+(?:\.\d+)?)/);
+  if (m) return Number(m[1]);
+  return null;
+}
 // const regexArray = [/\u6e38\u620f|game/i];
 // const valueArray = ["Game"];
 async function operator(e) {
@@ -129,7 +190,7 @@ async function operator(e) {
 
   klog(`设定api超时: ${zhTime(timeout)}`);
   klog(`有缓api超时: ${zhTime(cd)}`);
-  e = e.filter((item) => !nlc.test(item.name));
+  if (clear) e = e.filter((item) => !invalidRegs.some(reg => reg.test(item.name)));
   let o = 0,Pushtd = "",intimed = "",stops = false,rere=false;
   //   do {
     while (o < e.length && !stops) {
@@ -294,21 +355,21 @@ async function operator(e) {
 
             flag && (adflag = getflag(outUs));
             game && (OGame = /game|游戏/i.test(pk.name) ? (flag ? "🎮" : FGF+"Game") : OGame);
-            if (bl){
-              const match = pk.name.match(/(倍率\D?((\d\.)?\d+)\D?)|((\d\.)?\d+)(倍|X|x|×)/);
-              if (match) {
-              const matchVa = match[0].match(/(\d[\d.]*)/)[0];
-                  if (matchVa !== "1") {
-                      nxx = FGF + matchVa + "X";
-                  }
+            if (bl) {
+              const rate = matchRateLabel(pk.name);
+              if (rate) {
+                nxx = FGF + rate + "×";
               }
             }
-            
+
             // regexArray.forEach((regex, index) => {if (regex.test(pk.name)) {rename = valueArray[index];}});
-            (!iisp && !city && !sheng) && (Oispflag = "",FGF ="");
+            // 原来这里直接改共享的 FGF，多个节点并发处理时会互相覆盖，导致倍率前的空格时有时无；
+            // 改成每个节点自己算：没有入口参数时不显示入口那一侧的标识和分隔符
+            const hasEntry = !!(iisp || city || sheng);
+            if (!hasEntry) Oispflag = "";
 
             keyover = keyover.concat(
-                firstN, Oispflag,Osh,Oct,Oisp,zhi,FGF,adflag,luodi,OGame,nxx,yuanisp
+                firstN ? firstN + " " : "", Oispflag,Osh,Oct,Oisp,zhi,hasEntry ? FGF : "",adflag,adflag ? " " : "",luodi,OGame,nxx,yuanisp
                 ).filter(ki => ki !== "");
                 // delog(keyover)
             const overName = keyover.join("");
@@ -399,7 +460,7 @@ async function OUTIA(e) {
       try {
         let r = ProxyUtils.produce([e], target);
         const response = await Promise.race([
-          $.http.get({ url:url, node: r, "policy-descriptor": r }),
+          $.http.get({ url:url, node: r, "policy-descriptor": r, timeout: timeout }),
           new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), timeout))
         ]);
         const data = JSON.parse(response.body);
@@ -454,7 +515,7 @@ async function AliD(e) {
     const getHttp = async (reTry) => {
       try {
           const response = await Promise.race([
-          $.http.get({ url: url }),
+          $.http.get({ url: url, timeout: timeout }),
           new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), timeout))
         ]);
         const resdata = JSON.parse(response.body);
@@ -505,7 +566,7 @@ async function SPEC(e) {
   const getHttp = async (reTry) => {
     try {
       const response = await Promise.race([
-        $.http.get({ url: url }),
+        $.http.get({ url: url, timeout: timeout }),
         new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), timeout))
       ]);
       const resdata = JSON.parse(response.body);
@@ -556,7 +617,7 @@ async function INIA(e) {
        try {
          delog(url)
            const response = await Promise.race([
-             $.http.get({ url:url }),
+             $.http.get({ url:url, timeout: timeout }),
              new Promise((_, reject) => setTimeout(() => reject(new Error("message")), timeout))
            ]);
            const data = JSON.parse(response.body);
