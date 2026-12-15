@@ -260,14 +260,8 @@ async function operator(e) {
     // 并发池：任何节点完成后立刻让下一个节点补位，不再整批等最慢的那个；慢节点不会拖住整批
     let nextIdx = 0;
     let done = 0;
-    let skipped = 0;
+    let budgetSkipped = 0;
     const processNode = async (pk) => {
-      if (Date.now() >= deadlineAt) {
-        // 时间预算用尽：剩下没查的节点保留原名，不写失败缓存，下次运行再查
-        skipped++;
-        pk.qc = "keep:" + pk.name + "|" + (pk.server || "") + ":" + (pk.port || "");
-        return;
-      }
       try {
         let keyover = [], Yserver = pk.server,luodi = "",inQcip = "",nxx = "",adflag = "",
          OGame="",Oisp="",Oispflag="",Osh="", Oct="",zhi = "",yuanisp ="",
@@ -400,6 +394,7 @@ async function operator(e) {
         pk.qc = inQcip + outQuery;
       } catch (err) {
         // 处理失败的节点保留原名，避免被 removels 当无效节点静默删掉
+        if (Date.now() >= deadlineAt || /budget/i.test(String((err && err.message) || err))) budgetSkipped++;
         pk.qc = "keep:" + pk.name + "|" + (pk.server || "") + ":" + (pk.port || "");
       }
     };
@@ -415,7 +410,7 @@ async function operator(e) {
     await Promise.all(
       Array.from({ length: Math.max(1, Math.min(bs, e.length)) }, runWorker)
     );
-    if (skipped > 0) klog(`时间预算已到，剩余 ${skipped} 个节点保留原名（未查询、未写缓存）`);
+    if (budgetSkipped > 0) klog(`时间预算已到，跳过 ${budgetSkipped} 个需要联网查询的节点（保留原名、未写失败缓存）`);
     // cs++;
     e = removels(e);
 //     rere = e.length < ein * 0.2 || false;
@@ -472,6 +467,12 @@ const markFailedCache = (key, error) => {
     scriptResourceCache.set(key, { __cnameFailed: true, msg: String((error && error.message) || error || 'failed') }, FAIL_CACHE_TTL);
   } catch (e) {}
 };
+// 预算耗尽不算真的失败：不写失败缓存，下次运行还能重试
+const cacheFailed = (key, error) => {
+  // 预算耗尽导致的失败不算真的失败，不写失败缓存，下次运行还能重试
+  if (Date.now() >= deadlineAt || /budget/i.test(String((error && error.message) || error))) return;
+  markFailedCache(key, error);
+};
 const outipApi = new Map();
 async function OUTIA(e) {
   const t = getid(e);
@@ -488,6 +489,7 @@ async function OUTIA(e) {
     
     const getHttp = async (reTry) => {
       try {
+        if (Date.now() >= deadlineAt) throw new Error("budget exhausted");
         let r = ProxyUtils.produce([e], target);
         const tmo = effTimeout();
         const response = await Promise.race([
@@ -508,7 +510,7 @@ async function OUTIA(e) {
             delog(e.name+"-> [outipApi超时查询次数] "+reTry)
             return getHttp(reTry + 1);
         } else {
-            markFailedCache(t, error);
+            cacheFailed(t, error);
             throw error;
         }
       }
@@ -548,6 +550,7 @@ async function AliD(e) {
 
     const getHttp = async (reTry) => {
       try {
+          if (Date.now() >= deadlineAt) throw new Error("budget exhausted");
           const tmo = effTimeout();
           const response = await Promise.race([
           $.http.get({ url: url, timeout: tmo }),
@@ -566,7 +569,7 @@ async function AliD(e) {
           delog(e + " [->Ali超时查询次数] " + reTry);
           return getHttp(reTry + 1);
         } else {
-          markFailedCache(t, error);
+          cacheFailed(t, error);
           throw error;
         }
       }
@@ -603,6 +606,7 @@ async function SPEC(e) {
     const url = `https://api-v${keyp}${keypr}.cn/ip?ip=${e}`;
   const getHttp = async (reTry) => {
     try {
+      if (Date.now() >= deadlineAt) throw new Error("budget exhausted");
       const tmo = effTimeout();
       const response = await Promise.race([
         $.http.get({ url: url, timeout: tmo }),
@@ -625,7 +629,7 @@ async function SPEC(e) {
         delog(e + "-> [SP超时查询次数] " + reTry);
         return getHttp(reTry + 1);
       } else {
-        markFailedCache(n, error);
+        cacheFailed(n, error);
         throw error;
       }
     }
@@ -657,6 +661,7 @@ async function INIA(e) {
       const url = `http://ip-api.com/json/${e}?lang=zh-CN&fields=status,message,country,city,query,regionName`;
    const getHttp = async (reTry) => {
        try {
+         if (Date.now() >= deadlineAt) throw new Error("budget exhausted");
          delog(url)
            const tmo = effTimeout();
            const response = await Promise.race([
@@ -677,7 +682,7 @@ async function INIA(e) {
              delog(e+"-> [inipApi超时查询次数] "+reTry)
              return getHttp(reTry + 1);
            } else {
-             markFailedCache(t, error);
+             cacheFailed(t, error);
              throw error;
            }
          }
