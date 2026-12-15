@@ -302,7 +302,8 @@ async function operator(e) {
         delog("落地信息 " + JSON.stringify(outip))
 
         luodi = (outUsq === "中国") ? outCity : (yw ? outUs : (COUNTRY_ZH[outUs] || outUsq));
-        let btip = outQuery !== inServer
+        const isDerived = !!outip._cnameFallback;
+        let btip = !isDerived && outQuery !== inServer
 
         if (btip) {
           if (!isNoAli || v4) {
@@ -369,7 +370,7 @@ async function operator(e) {
                     }
                 }
           }
-        } else {
+        } else if (!isDerived) {
           flag && (Oispflag = "🆉");
           (sheng || city || iisp) && (zhi  = "直连");
         }
@@ -399,9 +400,17 @@ async function operator(e) {
         pk.name = overName;
         pk.qc = inQcip + outQuery;
       } catch (err) {
-        // 处理失败的节点保留原名，避免被 removels 当无效节点静默删掉
+        // 处理失败（含预算用尽/入口解析失败）的节点：名字里带国家关键词也按关键词改名，避免停留在原名+序号；
+        // 名字里没有关键词的才保留原名，避免被 removels 当无效节点静默删掉
+        const origName = pk.name;
+        const hit = matchCountryByName(origName);
+        if (hit) {
+          pk.name = hit.zh;
+          pk.qc = "derived:" + (pk.server || "") + ":" + (pk.port || "") + "#" + (origName || "");
+        } else {
+          pk.qc = "keep:" + pk.name + "|" + (pk.server || "") + ":" + (pk.port || "");
+        }
         if (Date.now() >= deadlineAt || /budget/i.test(String((err && err.message) || err))) budgetSkipped++;
-        pk.qc = "keep:" + pk.name + "|" + (pk.server || "") + ":" + (pk.port || "");
       }
     };
     const runWorker = async () => {
@@ -469,6 +478,18 @@ let apiRead = 0,apiw = 0;
 const FAIL_CACHE_TTL = 2 * 60 * 60 * 1000;
 // countryCode -> 标准中文名（取自 rename.js 的国家表，保持一致；用于修正 ip-api 偶发的英文/生僻译名，如 South Korea、德意志联邦共和国）
 const COUNTRY_ZH = {"HK":"香港","US":"美国","TW":"台湾","JP":"日本","KR":"韩国","SG":"新加坡","IN":"印度","TH":"泰国","AE":"阿联酋","MY":"马来西亚","ID":"印度尼西亚","GB":"英国","DE":"德国","FR":"法国","CH":"瑞士","TR":"土耳其","AU":"澳大利亚","NZ":"新西兰","BY":"白俄罗斯","RU":"俄罗斯","AF":"阿富汗","AX":"奥兰群岛","AL":"阿尔巴尼亚","DZ":"阿尔及利亚","AD":"安道尔","AO":"安哥拉","AR":"阿根廷","AM":"亚美尼亚","AT":"奥地利","AZ":"阿塞拜疆","BH":"巴林","BD":"孟加拉","BB":"巴巴多斯","BE":"比利时","BZ":"伯利兹","BJ":"贝宁","BM":"百慕达","BT":"不丹","BO":"玻利维亚","BA":"波斯尼亚和黑塞哥维那","BW":"博茨瓦纳","BR":"巴西","VG":"英属维京群岛","BN":"文莱","BG":"保加利亚","BF":"布基纳法索","BI":"布隆迪","KH":"柬埔寨","CM":"喀麦隆","CA":"加拿大","CV":"佛得角","KY":"开曼群岛","CF":"中非共和国","TD":"乍得","CL":"智利","CO":"哥伦比亚","KM":"科摩罗","CD":"刚果(金)","CG":"刚果(布)","CR":"哥斯达黎加","CI":"科特迪瓦","HR":"克罗地亚","CU":"古巴","CW":"库拉索","CY":"塞浦路斯","CZ":"捷克","DK":"丹麦","DJ":"吉布提","DO":"多米尼加","EC":"厄瓜多尔","EG":"埃及","SV":"萨尔瓦多","GQ":"赤道几内亚","ER":"厄立特里亚","EE":"爱沙尼亚","SZ":"斯威士兰","ET":"埃塞俄比亚","FO":"法罗群岛","FJ":"斐济","FI":"芬兰","GA":"加蓬","GM":"冈比亚","GE":"格鲁吉亚","GH":"加纳","GI":"直布罗陀","GR":"希腊","GL":"格陵兰","GU":"关岛","GT":"危地马拉","PG":"巴布亚新几内亚","GN":"几内亚","GY":"圭亚那","HT":"海地","HN":"洪都拉斯","HU":"匈牙利","IS":"冰岛","IR":"伊朗","IQ":"伊拉克","IE":"爱尔兰","IM":"马恩岛","IL":"以色列","IT":"意大利","JM":"牙买加","JO":"约旦","KZ":"哈萨克斯坦","KE":"肯尼亚","KW":"科威特","KG":"吉尔吉斯斯坦","LA":"老挝","LV":"拉脱维亚","LB":"黎巴嫩","LS":"莱索托","LR":"利比里亚","LY":"利比亚","LI":"列支敦士登","LT":"立陶宛","LU":"卢森堡","MO":"澳门","MK":"北马其顿","MG":"马达加斯加","MW":"马拉维","MV":"马尔代夫","SO":"索马里","ML":"马里","MT":"马耳他","MH":"马绍尔群岛","MR":"毛里塔尼亚","MU":"毛里求斯","MX":"墨西哥","FM":"密克罗尼西亚","MD":"摩尔多瓦","MC":"摩纳哥","MN":"蒙古","ME":"黑山","MA":"摩洛哥","MZ":"莫桑比克","MM":"缅甸","NA":"纳米比亚","NP":"尼泊尔","NL":"荷兰","NI":"尼加拉瓜","NE":"尼日尔","NG":"尼日利亚","KP":"朝鲜","NO":"挪威","OM":"阿曼","PK":"巴基斯坦","PW":"帕劳","PS":"巴勒斯坦","PA":"巴拿马","PY":"巴拉圭","PE":"秘鲁","PH":"菲律宾","PL":"波兰","PT":"葡萄牙","PR":"波多黎各","QA":"卡塔尔","RE":"留尼汪","RO":"罗马尼亚","RW":"卢旺达","SM":"圣马力诺","KN":"圣基茨和尼维斯","LC":"圣卢西亚","VC":"圣文森特和格林纳丁斯","SA":"沙特阿拉伯","SN":"塞内加尔","RS":"塞尔维亚","SC":"塞舌尔","SL":"塞拉利昂","SK":"斯洛伐克","SI":"斯洛文尼亚","SB":"所罗门群岛","ZA":"南非","SS":"南苏丹","ES":"西班牙","LK":"斯里兰卡","SD":"苏丹","SR":"苏里南","SE":"瑞典","SY":"叙利亚","TJ":"塔吉克斯坦","TZ":"坦桑尼亚","TL":"东帝汶","TG":"多哥","TO":"汤加","TT":"特立尼达和多巴哥","TN":"突尼斯","TM":"土库曼斯坦","VI":"美属维京群岛","UG":"乌干达","UA":"乌克兰","UY":"乌拉圭","UZ":"乌兹别克斯坦","VU":"瓦努阿图","VA":"梵蒂冈","VE":"委内瑞拉","VN":"越南","EH":"西撒哈拉","YE":"也门","ZM":"赞比亚","ZW":"津巴布韦"};
+const COUNTRY_KEYWORDS = [["圣文森特和格林纳丁斯","St Vincent and the Grenadines","VC"],["中非共和国","Central African Republic","CF"],["波斯尼亚和黑塞哥维那","Bosnia and Herzegovina","BA"],["英属维京群岛","British Virgin Islands","VG"],["阿联酋","United Arab Emirates","AE"],["特立尼达和多巴哥","Trinidad and Tobago","TT"],["美属维京群岛","U.S. Virgin Islands","VI"],["多米尼加","Dominican Republic","DO"],["圣基茨和尼维斯","St Kitts and Nevis","KN"],["刚果(布)","Congo-Brazzaville","CG"],["赤道几内亚","Equatorial Guinea","GQ"],["巴布亚新几内亚","Papua New Guinea","PG"],["马绍尔群岛","Marshall Islands","MH"],["北马其顿","North Macedonia","MK"],["所罗门群岛","Solomon Islands","SB"],["英国","United Kingdom","GB"],["开曼群岛","Cayman Islands","KY"],["刚果(金)","Congo-Kinshasa","CD"],["捷克","Czech Republic","CZ"],["西撒哈拉","Western Sahara","EH"],["美国","United States","US"],["科特迪瓦","Côte d'Ivoire","CI"],["法罗群岛","Faroe Islands","FO"],["列支敦士登","Liechtenstein","LI"],["布基纳法索","Burkina Faso","BF"],["沙特阿拉伯","Saudi Arabia","SA"],["塞拉利昂","Sierra Leone","SL"],["南非","South Africa","ZA"],["土库曼斯坦","Turkmenistan","TM"],["韩国","South Korea","KR"],["瑞士","Switzerland","CH"],["新西兰","New Zealand","NZ"],["阿富汗","Afghanistan","AF"],["萨尔瓦多","El Salvador","SV"],["马恩岛","Isle of Man","IM"],["荷兰","Netherlands","NL"],["朝鲜","North Korea","KP"],["菲律宾","Philippines","PH"],["波多黎各","Puerto Rico","PR"],["南苏丹","South Sudan","SS"],["东帝汶","Timor-Leste","TL"],["奥兰群岛","Ahvenanmaa","AX"],["阿塞拜疆","Azerbaijan","AZ"],["孟加拉","Bangladesh","BD"],["佛得角","Cabo Verde","CV"],["哥斯达黎加","Costa Rica","CR"],["哈萨克斯坦","Kazakhstan","KZ"],["吉尔吉斯斯坦","Kyrgyzstan","KG"],["卢森堡","Luxembourg","LU"],["马达加斯加","Madagascar","MG"],["毛里塔尼亚","Mauritania","MR"],["密克罗尼西亚","Micronesia","FM"],["黑山","Montenegro","ME"],["莫桑比克","Mozambique","MZ"],["圣马力诺","San Marino","SM"],["塞舌尔","Seychelles","SC"],["塔吉克斯坦","Tajikistan","TJ"],["乌兹别克斯坦","Uzbekistan","UZ"],["香港","Hong Kong","HK"],["新加坡","Singapore","SG"],["印度尼西亚","Indonesia","ID"],["澳大利亚","Australia","AU"],["阿根廷","Argentina","AR"],["直布罗陀","Gibraltar","GI"],["格陵兰","Greenland","GL"],["危地马拉","Guatemala","GT"],["立陶宛","Lithuania","LT"],["毛里求斯","Mauritius","MU"],["尼加拉瓜","Nicaragua","NI"],["巴勒斯坦","Palestine","PS"],["斯里兰卡","Sri Lanka","LK"],["委内瑞拉","Venezuela","VE"],["泰国","Thailand","TH"],["马来西亚","Malaysia","MY"],["巴巴多斯","Barbados","BB"],["博茨瓦纳","Botswana","BW"],["保加利亚","Bulgaria","BG"],["柬埔寨","Cambodia","KH"],["喀麦隆","Cameroon","CM"],["哥伦比亚","Colombia","CO"],["吉布提","Djibouti","DJ"],["斯威士兰","Eswatini","SZ"],["埃塞俄比亚","Ethiopia","ET"],["洪都拉斯","Honduras","HN"],["马尔代夫","Maldives","MV"],["蒙古","Mongolia","MN"],["巴基斯坦","Pakistan","PK"],["巴拉圭","Paraguay","PY"],["葡萄牙","Portugal","PT"],["圣卢西亚","St Lucia","LC"],["斯洛伐克","Slovakia","SK"],["斯洛文尼亚","Slovenia","SI"],["苏里南","Suriname","SR"],["坦桑尼亚","Tanzania","TZ"],["津巴布韦","Zimbabwe","ZW"],["德国","Germany","DE"],["白俄罗斯","Belarus","BY"],["阿尔巴尼亚","Albania","AL"],["阿尔及利亚","Algeria","DZ"],["安道尔","Andorra","AD"],["亚美尼亚","Armenia","AM"],["奥地利","Austria","AT"],["巴林","Bahrain","BH"],["比利时","Belgium","BE"],["百慕达","Bermuda","BM"],["玻利维亚","Bolivia","BO"],["布隆迪","Burundi","BI"],["科摩罗","Comoros","KM"],["克罗地亚","Croatia","HR"],["库拉索","Curacao","CW"],["丹麦","Denmark","DK"],["厄瓜多尔","Ecuador","EC"],["厄立特里亚","Eritrea","ER"],["爱沙尼亚","Estonia","EE"],["芬兰","Finland","FI"],["格鲁吉亚","Georgia","GE"],["匈牙利","Hungary","HU"],["冰岛","Iceland","IS"],["爱尔兰","Ireland","IE"],["牙买加","Jamaica","JM"],["黎巴嫩","Lebanon","LB"],["莱索托","Lesotho","LS"],["利比里亚","Liberia","LR"],["索马里","Somalia","SO"],["摩尔多瓦","Moldova","MD"],["摩洛哥","Morocco","MA"],["缅甸","Myanmar","MM"],["纳米比亚","Namibia","NA"],["尼日利亚","Nigeria","NG"],["留尼汪","Réunion","RE"],["罗马尼亚","Romania","RO"],["塞内加尔","Senegal","SN"],["突尼斯","Tunisia","TN"],["乌克兰","Ukraine","UA"],["乌拉圭","Uruguay","UY"],["瓦努阿图","Vanuatu","VU"],["梵蒂冈","Vatican","VA"],["越南","Vietnam","VN"],["台湾","Taiwan","TW"],["法国","France","FR"],["土耳其","Turkey","TR"],["俄罗斯","Russia","RU"],["安哥拉","Angola","AO"],["伯利兹","Belize","BZ"],["不丹","Bhutan","BT"],["巴西","Brazil","BR"],["文莱","Brunei","BN"],["加拿大","Canada","CA"],["塞浦路斯","Cyprus","CY"],["冈比亚","Gambia","GM"],["希腊","Greece","GR"],["几内亚","Guinea","GN"],["圭亚那","Guyana","GY"],["以色列","Israel","IL"],["约旦","Jordan","JO"],["科威特","Kuwait","KW"],["拉脱维亚","Latvia","LV"],["马拉维","Malawi","MW"],["墨西哥","Mexico","MX"],["摩纳哥","Monaco","MC"],["挪威","Norway","NO"],["巴拿马","Panama","PA"],["波兰","Poland","PL"],["卢旺达","Rwanda","RW"],["塞尔维亚","Serbia","RS"],["瑞典","Sweden","SE"],["乌干达","Uganda","UG"],["赞比亚","Zambia","ZM"],["日本","Japan","JP"],["印度","India","IN"],["贝宁","Benin","BJ"],["智利","Chile","CL"],["埃及","Egypt","EG"],["加蓬","Gabon","GA"],["加纳","Ghana","GH"],["海地","Haiti","HT"],["意大利","Italy","IT"],["肯尼亚","Kenya","KE"],["利比亚","Libya","LY"],["澳门","Macao","MO"],["马耳他","Malta","MT"],["尼泊尔","Nepal","NP"],["尼日尔","Niger","NE"],["帕劳","Palau","PW"],["卡塔尔","Qatar","QA"],["西班牙","Spain","ES"],["苏丹","Sudan","SD"],["叙利亚","Syria","SY"],["汤加","Tonga","TO"],["也门","Yemen","YE"],["乍得","Chad","TD"],["古巴","Cuba","CU"],["斐济","Fiji","FJ"],["关岛","Guam","GU"],["伊朗","Iran","IR"],["伊拉克","Iraq","IQ"],["老挝","Laos","LA"],["马里","Mali","ML"],["阿曼","Oman","OM"],["秘鲁","Peru","PE"],["多哥","Togo","TG"]];
+// 名字里带国家/地区关键词时先按名字识别（国家名按长度降序，避免「印度」抢在「印度尼西亚」前）
+function matchCountryByName(name) {
+  const n = String(name || "");
+  if (!n) return null;
+  const lo = n.toLowerCase();
+  for (const [zh, en, code] of COUNTRY_KEYWORDS) {
+    if (zh && n.indexOf(zh) >= 0) return { code: code, zh: zh };
+    if (en && lo.indexOf(en.toLowerCase()) >= 0) return { code: code, zh: zh };
+  }
+  return null;
+}
 const isFailedCache = (v) => !!(v && v.__cnameFailed);
 const markFailedCache = (key, error) => {
   try {
@@ -482,6 +503,36 @@ const cacheFailed = (key, error) => {
   markFailedCache(key, error);
 };
 const outipApi = new Map();
+// 兜底命名：节点名带国家/地区关键词优先；否则用入口 IP 归属地（直连 ip-api 按 IP 查，不经节点）
+async function deriveCountry(e) {
+  const hit = matchCountryByName(e && e.name);
+  if (hit) {
+    return {
+      status: "success", country: hit.zh, countryCode: hit.code, city: "",
+      query: `${(e && e.server) || ""}:${(e && e.port) || ""}#${(e && e.name) || ""}`, isp: "", _cnameFallback: true
+    };
+  }
+  if (Date.now() >= deadlineAt) return null;
+  try {
+    const ip = await AliD(e && e.server);
+    if (!/^\d{1,3}(?:\.\d{1,3}){3}$/.test(String(ip))) return null;
+    if (Date.now() >= deadlineAt) return null;
+    const t2 = effTimeout();
+    const resp = await Promise.race([
+      $.http.get({ url: `http://ip-api.com/json/${encodeURIComponent(ip)}?lang=zh-CN&fields=status,message,country,countryCode,city,query,isp`, timeout: t2 }),
+      new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), t2 + 100))
+    ]);
+    const d = JSON.parse(resp.body);
+    if (d && d.status === "success") {
+      return {
+        status: "success", country: d.country, countryCode: d.countryCode, city: d.city || "",
+        query: `${ip}#${(e && e.name) || ""}`, isp: d.isp || "", _cnameFallback: true
+      };
+    }
+  } catch (err) {}
+  return null;
+}
+
 async function OUTIA(e) {
   const t = getid(e);
 
@@ -553,6 +604,15 @@ async function OUTIA(e) {
                 return fb;
               }
             } catch (err2) {}
+            // 实在查不到（节点不可达/长期超时）：按节点名里的国家关键词、再不行按入口 IP 归属地兜底命名，
+            // 结果只缓存 20 分钟，节点恢复后下次查询会用真实落地覆盖
+            try {
+              const derived = await deriveCountry(e);
+              if (derived) {
+                scriptResourceCache.set(t, derived, 20 * 60 * 1000);
+                return derived;
+              }
+            } catch (err3) {}
             cacheFailed(t, error);
             throw error;
         }
