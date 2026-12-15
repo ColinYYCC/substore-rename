@@ -49,6 +49,7 @@
 
 # 超时参数
 [timeout=]  每次接口请求的超时上限，默认2000ms；
+[re=]       查询失败后的重试次数，默认2；同步场景建议设0（不重试，避免被慢节点拖到超时）；
 [cd=]       设成小于1时，有缓存就直接读缓存、不再请求接口；默认460；
 
 # 其他参数
@@ -75,6 +76,12 @@ const clear = iar.clear === undefined ? true : !/^(false|0|off|no)$/i.test(Strin
 const h = iar.h ? decodeURI(iar.h) : "",min = iar.min ? decodeURI(iar.min) : "",tzname = iar.tz ? decodeURI(iar.tz) : "",firstN = iar.name ? decodeURI(iar.name) : "";
 const XHFGF = iar.sn == undefined ? " " : decodeURI(iar.sn),{ isLoon: isLoon, isSurge: isSurge } = $substore.env, dns = iar.dnsjx,target = isLoon ? "Loon" : isSurge ? "Surge" : undefined,keypr= "peedtest";
 let cd = iar.cd ? iar.cd : 460, timeout = iar.timeout ? iar.timeout : 2000, writet = "", innum = 1728e5, loontrue = false, onen = false, Sue = false
+// 重试次数：默认 2 次；同步场景可传 re=0，避免每批被慢节点拖到超过 Loon 的等待上限
+const maxRE = (() => {
+  if (iar.re === undefined || iar.re === null || String(iar.re).trim() === '') return 2;
+  const n = Number(iar.re);
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 2;
+})();
 // 缓存有效期改用 $substore 自己的持久化接口：key 带 "#" 时，Surge/Loon 仍然落到 $persistentStore，
 // Node 后端则落到 root.json。原来直接用 $persistentStore，在 Node 后端上脚本一加载就会因未定义而崩溃。
 const keyp = "3.s",EXPIRATION_KEY = "#sub-store-csr-expiration-time";
@@ -462,8 +469,7 @@ async function OUTIA(e) {
     apiRead++;
     return cached;
   }
-    const maxRE = 2;
-    const url = `http://ip-api.com/json?lang=zh-CN&fields=status,message,country,countryCode,city,query,isp`;
+        const url = `http://ip-api.com/json?lang=zh-CN&fields=status,message,country,countryCode,city,query,isp`;
     
     const getHttp = async (reTry) => {
       try {
@@ -522,8 +528,7 @@ async function AliD(e) {
       return cached;
     }
 
-    const maxRE = 2;
-    const url = `http://223.5.5.5/resolve?name=${e}&type=A&short=1`;
+        const url = `http://223.5.5.5/resolve?name=${e}&type=A&short=1`;
 
     const getHttp = async (reTry) => {
       try {
@@ -578,8 +583,7 @@ async function SPEC(e) {
     return cached;
   }
   
-  const maxRE = 2;
-  const url = `https://api-v${keyp}${keypr}.cn/ip?ip=${e}`;
+    const url = `https://api-v${keyp}${keypr}.cn/ip?ip=${e}`;
   const getHttp = async (reTry) => {
     try {
       const response = await Promise.race([
@@ -632,8 +636,7 @@ async function INIA(e) {
      return cached;
    }
    
-   const maxRE = 2;
-   const url = `http://ip-api.com/json/${e}?lang=zh-CN&fields=status,message,country,city,query,regionName`;
+      const url = `http://ip-api.com/json/${e}?lang=zh-CN&fields=status,message,country,city,query,regionName`;
    const getHttp = async (reTry) => {
        try {
          delog(url)
