@@ -50,7 +50,7 @@
 # 超时参数
 [timeout=]  每次接口请求的超时上限，默认2000ms；
 [re=]       查询失败后的重试次数，默认2；同步场景建议设0（不重试，避免被慢节点拖到超时）；
-[budget=]   总耗时预算（毫秒），不传=不限时；预算用完后剩余节点保留原名、不查也不写缓存，适合有请求时限的环境（如 Loon 同步）；
+[budget=]   总耗时预算（毫秒），默认 7000；用完后剩余节点保留原名、不查也不写缓存，下次再查；传 0 = 不限时；
 [cd=]       设成小于1时，有缓存就直接读缓存、不再请求接口；默认460；
 
 # 其他参数
@@ -84,8 +84,13 @@ const maxRE = (() => {
   return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 2;
 })();
 // 总耗时预算（毫秒）：给同步请求留出在 Loon 放弃脚本（约 20 秒）前返回的余量。
-// 预算用完后，剩下没查的节点保留原名（不查询、不写失败缓存），下次运行再接着查。不传或 0 = 不限时。
-const budget = (() => { const n = Number(iar.budget); return Number.isFinite(n) && n > 0 ? n : 0; })();
+// 预算用完后，剩下没查的节点保留原名（不查询、不写失败缓存），下次运行再接着查。
+// 不传默认 7000（Loon 同步场景安全值）；传 0 = 不限时（适合 Surge 或手动预览）。
+const budget = (() => {
+  if (iar.budget === undefined || iar.budget === null || String(iar.budget).trim() === '') return 7000;
+  const n = Number(iar.budget);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+})();
 let deadlineAt = Infinity;
 // 每次查询的实际超时必须受剩余预算约束，否则单个慢查询会把总时长拖过预算
 const effTimeout = () => Math.max(200, Math.min(timeout, deadlineAt - Date.now()));
