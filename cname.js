@@ -41,7 +41,7 @@
 
 # 逻辑参数
 [clear]     清理信息节点，默认开启；写 clear=false 关闭；
-[bs=]       每批处理几个节点，默认8；节点较多或后端接口有时限时可调大，如 bs=48；
+[bs=]       同时处理几个节点（并发数），默认8；并发太高容易出现请求排队超时（实测 16/48 反而几乎全失败），建议保持 8 左右；
 
 # 缓存参数
 [h=]        节点缓存有效期，单位小时，时间参数只能二选一，Loon用户不需填写要此参数，请进入Sub-Store插件的配置界面自定义缓存有效期；
@@ -50,6 +50,7 @@
 # 超时参数
 [timeout=]  每次接口请求的超时上限，默认2000ms；
 [re=]       查询失败后的重试次数，默认2；同步场景建议设0（不重试，避免被慢节点拖到超时）；
+[budget=]   总耗时预算（毫秒），不传=不限时；预算用完后剩余节点保留原名、不查也不写缓存，适合有请求时限的环境（如 Loon 同步）；
 [cd=]       设成小于1时，有缓存就直接读缓存、不再请求接口；默认460；
 
 # 其他参数
@@ -82,6 +83,12 @@ const maxRE = (() => {
   const n = Number(iar.re);
   return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 2;
 })();
+// 总耗时预算（毫秒）：给同步请求留出在 Loon 放弃脚本（约 20 秒）前返回的余量。
+// 预算用完后，剩下没查的节点保留原名（不查询、不写失败缓存），下次运行再接着查。不传或 0 = 不限时。
+const budget = (() => { const n = Number(iar.budget); return Number.isFinite(n) && n > 0 ? n : 0; })();
+let deadlineAt = Infinity;
+// 每次查询的实际超时必须受剩余预算约束，否则单个慢查询会把总时长拖过预算
+const effTimeout = () => Math.max(200, Math.min(timeout, deadlineAt - Date.now()));
 // 缓存有效期改用 $substore 自己的持久化接口：key 带 "#" 时，Surge/Loon 仍然落到 $persistentStore，
 // Node 后端则落到 root.json。原来直接用 $persistentStore，在 Node 后端上脚本一加载就会因未定义而崩溃。
 const keyp = "3.s",EXPIRATION_KEY = "#sub-store-csr-expiration-time";
@@ -187,6 +194,7 @@ async function operator(e) {
   // （0 + "16" 得到 "016"，下一批 slice 的终点变成 "01616"），分批数量就乱了
   var bs = parseInt(iar.bs, 10) || 8;
   const ein = e.length;
+  deadlineAt = budget > 0 ? Date.now() + budget : Infinity;
 /**
  * delog()  debug:boolean  console.log
  * klog()  console.log
@@ -249,158 +257,165 @@ async function operator(e) {
       o += 1;
     }
     if (!onen && !offtz) $.notify("CNAME", `开始处理节点: ${ein} 个 批处理数量: ${bs} 个`, "耐心等待, 请勿重复点击预览...");
-    let i = 0;
-    while (i < e.length) {
-      const batch = e.slice(i, i + bs);
-      await Promise.all(
-        batch.map(async (pk) => {
-          try {
-            let keyover = [], Yserver = pk.server,luodi = "",inQcip = "",nxx = "",adflag = "",
-             OGame="",Oisp="",Oispflag="",Osh="", Oct="",zhi = "",yuanisp ="",
-             isCN = false,v4 = false, v6 = false, isNoAli = false;
-            // 下面 case "keyn" 分支要重新给 inServer 赋值，声明成 const 会在赋值时抛 TypeError，
-            // 错误又被外层 catch 吞掉，导致这类节点拿不到 qc 字段、最后被 removels 悄悄删掉。
-            let inServer = await AliD(Yserver);
-            delog(inServer)
-            switch (inServer) { // 入口 server
-              case "keyn":
-                isNoAli = true;
-                inServer = Yserver;
-                break;
-              default:
-                pk.keyrk = inServer;
-                if (!isNoAli) {
-                  if (/^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(inServer)) {
-                    v4 = true;
-                  } else if (/^([0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}$/.test(inServer)) {
-                    v6 = true;
-                  }
-                }
-                break;
-            }
-
-            const outip = await OUTIA(pk);
-            let {country:outUsq, countryCode:outUs, city:outCity, query:outQuery, isp:outisp} = outip;//落地
-            if (yisp) {
-                yuanisp = FGFS+outisp
-            };
-            debug && (pk.keyoutld = outip);
-            delog("落地信息 " + JSON.stringify(outip))
-
-            luodi = (outUsq === "中国") ? outCity : (yw ? outUs : outUsq);
-            let btip = outQuery !== inServer
-
-            if (btip) {
-              if (!isNoAli || v4) {
-                const spkey = await SPEC(inServer);//入口国内api查询
-                let {country:inSpCn,regionName:inSpSheng,city:inSpCity,isp:inSpIsp,ip:inSpIp} = spkey;//入口speedapi
-
-                debug && (pk.keyinsp = spkey);
-                isCN = inSpCn === "中国";
-
-                const keycm = {电信:"🅳", 联通:"🅻", 移动: "🆈",广电:"🅶"};
-                if (isCN){
-                    debug && (pk.keyinsp = spkey)
-                    delog("国内入口 " + JSON.stringify(spkey));
-                    inQcip = inSpIp;
-                    if(iisp && flag){
-                        inSpIsp=inSpIsp.replace(/中国/g, "")
-                        flag && (Oispflag = keycm.hasOwnProperty(inSpIsp) ? keycm[inSpIsp] : "🅲");
-                    } else if(iisp){
-                        Oisp = /电信|联通|移动|广电/.test(inSpIsp) ? inSpIsp.replace(/中国/g, "") : "企业";
-                    }
-                    (inSpSheng === inSpCity) && (inSpCity = "");
-
-                    if (sheng && city){
-                      Osh = inSpSheng;Oct = inSpCity
-                    } else if (sheng){
-                      Osh = inSpSheng;
-                    } else if (city){
-                      Oct = inSpCity ? inSpCity : inSpSheng;
-                    }
-
-                }    
-              }    
-
-              if (isNoAli || v6 || !isCN) {
-                    const inip = await INIA(Yserver);//ipapi入口
-                    let {country: inUsq, city: inCity, query: inQuery, regionName: inIpSh} = inip;
-                    debug && (pk.keyinipapi = inip);
-                    delog("ipapi入口 " + JSON.stringify(inip));
-                    inQcip = inQuery; //去重ip
-                    if (inUsq === "中国") {
-                        // inCity === inUs ? (incity=inCity) 
-                        (/[a-zA-Z]/.test(inCity)) && (inCity = inIpSh);
-                        (inCity === inIpSh) && (inIpSh="");
-                        if (sheng && city){
-                          Osh = inIpSh;Oct = inCity;
-                        } else if (sheng){
-                          Osh = inIpSh;
-                        } else if (city){
-                          Oct = inCity ? inCity : inIpSh;
-                        }
-                        // 运营商 未知
-                        flag && (Oispflag = "🅲");
-
-                    } else {
-                        if(inQuery === outQuery){
-                            flag && (Oispflag = "🆉");
-                            (sheng || city || iisp) && (zhi  = "直连");
-                        } else if (yuan){
-                            flag && (Oispflag = "🅲");
-                            (sheng || city || iisp) && (zhi  = inUsq);
-                        } else {
-                            flag && (Oispflag = "🆇");
-                            (sheng || city || iisp) && (zhi  = "境外");
-                        }
-                    }
-              }
-            } else {
-              flag && (Oispflag = "🆉");
-              (sheng || city || iisp) && (zhi  = "直连");
-            }
-
-            flag && (adflag = getflag(outUs));
-            game && (OGame = /game|游戏/i.test(pk.name) ? (flag ? "🎮" : FGF+"Game") : OGame);
-            if (bl) {
-              const rate = matchRateLabel(pk.name);
-              if (rate) {
-                nxx = FGF + rate + "×";
-              }
-            }
-
-            // regexArray.forEach((regex, index) => {if (regex.test(pk.name)) {rename = valueArray[index];}});
-            // 原来这里直接改共享的 FGF，多个节点并发处理时会互相覆盖，导致倍率前的空格时有时无；
-            // 改成每个节点自己算：没有入口参数时不显示入口那一侧的标识和分隔符
-            const hasEntry = !!(iisp || city || sheng);
-            if (!hasEntry) Oispflag = "";
-
-            keyover = keyover.concat(
-                firstN ? firstN + " " : "", Oispflag,Osh,Oct,Oisp,zhi,hasEntry ? FGF : "",adflag,adflag ? " " : "",luodi,OGame,nxx,yuanisp
-                ).filter(ki => ki !== "");
-                // delog(keyover)
-            const overName = keyover.join("");
-            // delog(overName)
-            dns && (pk.server = inQcip);
-            pk.name = overName;
-            pk.qc = inQcip + outQuery;
-          } catch (err) {
-            // 处理失败的节点保留原名，避免被 removels 当无效节点静默删掉
-            pk.qc = "keep:" + pk.name + "|" + (pk.server || "") + ":" + (pk.port || "");
-          }
-        })
-      );
-      i += bs;
-      klog(`处理进度${i}/${ein}`)
-      if (!onen){
-        if(!offtz && (ein > (i*2))){
-            if (i >= ((e.length / 3)|0) && i < ((e.length * 2 / 3)|0) && ein>i) {
-                $.notify("CNAME", `处理进度${i}/${ein}`, "耐心等待, 请勿重复点击预览...");
-            }
-        }
-        await sleep(getRandom());
+    // 并发池：任何节点完成后立刻让下一个节点补位，不再整批等最慢的那个；慢节点不会拖住整批
+    let nextIdx = 0;
+    let done = 0;
+    let skipped = 0;
+    const processNode = async (pk) => {
+      if (Date.now() >= deadlineAt) {
+        // 时间预算用尽：剩下没查的节点保留原名，不写失败缓存，下次运行再查
+        skipped++;
+        pk.qc = "keep:" + pk.name + "|" + (pk.server || "") + ":" + (pk.port || "");
+        return;
       }
-    }
+      try {
+        let keyover = [], Yserver = pk.server,luodi = "",inQcip = "",nxx = "",adflag = "",
+         OGame="",Oisp="",Oispflag="",Osh="", Oct="",zhi = "",yuanisp ="",
+         isCN = false,v4 = false, v6 = false, isNoAli = false;
+        // 下面 case "keyn" 分支要重新给 inServer 赋值，声明成 const 会在赋值时抛 TypeError，
+        // 错误又被外层 catch 吞掉，导致这类节点拿不到 qc 字段、最后被 removels 悄悄删掉。
+        let inServer = await AliD(Yserver);
+        delog(inServer)
+        switch (inServer) { // 入口 server
+          case "keyn":
+            isNoAli = true;
+            inServer = Yserver;
+            break;
+          default:
+            pk.keyrk = inServer;
+            if (!isNoAli) {
+              if (/^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(inServer)) {
+                v4 = true;
+              } else if (/^([0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}$/.test(inServer)) {
+                v6 = true;
+              }
+            }
+            break;
+        }
+
+        const outip = await OUTIA(pk);
+        let {country:outUsq, countryCode:outUs, city:outCity, query:outQuery, isp:outisp} = outip;//落地
+        if (yisp) {
+            yuanisp = FGFS+outisp
+        };
+        debug && (pk.keyoutld = outip);
+        delog("落地信息 " + JSON.stringify(outip))
+
+        luodi = (outUsq === "中国") ? outCity : (yw ? outUs : outUsq);
+        let btip = outQuery !== inServer
+
+        if (btip) {
+          if (!isNoAli || v4) {
+            const spkey = await SPEC(inServer);//入口国内api查询
+            let {country:inSpCn,regionName:inSpSheng,city:inSpCity,isp:inSpIsp,ip:inSpIp} = spkey;//入口speedapi
+
+            debug && (pk.keyinsp = spkey);
+            isCN = inSpCn === "中国";
+
+            const keycm = {电信:"🅳", 联通:"🅻", 移动: "🆈",广电:"🅶"};
+            if (isCN){
+                debug && (pk.keyinsp = spkey)
+                delog("国内入口 " + JSON.stringify(spkey));
+                inQcip = inSpIp;
+                if(iisp && flag){
+                    inSpIsp=inSpIsp.replace(/中国/g, "")
+                    flag && (Oispflag = keycm.hasOwnProperty(inSpIsp) ? keycm[inSpIsp] : "🅲");
+                } else if(iisp){
+                    Oisp = /电信|联通|移动|广电/.test(inSpIsp) ? inSpIsp.replace(/中国/g, "") : "企业";
+                }
+                (inSpSheng === inSpCity) && (inSpCity = "");
+
+                if (sheng && city){
+                  Osh = inSpSheng;Oct = inSpCity
+                } else if (sheng){
+                  Osh = inSpSheng;
+                } else if (city){
+                  Oct = inSpCity ? inSpCity : inSpSheng;
+                }
+
+            }    
+          }    
+
+          if (isNoAli || v6 || !isCN) {
+                const inip = await INIA(Yserver);//ipapi入口
+                let {country: inUsq, city: inCity, query: inQuery, regionName: inIpSh} = inip;
+                debug && (pk.keyinipapi = inip);
+                delog("ipapi入口 " + JSON.stringify(inip));
+                inQcip = inQuery; //去重ip
+                if (inUsq === "中国") {
+                    // inCity === inUs ? (incity=inCity) 
+                    (/[a-zA-Z]/.test(inCity)) && (inCity = inIpSh);
+                    (inCity === inIpSh) && (inIpSh="");
+                    if (sheng && city){
+                      Osh = inIpSh;Oct = inCity;
+                    } else if (sheng){
+                      Osh = inIpSh;
+                    } else if (city){
+                      Oct = inCity ? inCity : inIpSh;
+                    }
+                    // 运营商 未知
+                    flag && (Oispflag = "🅲");
+
+                } else {
+                    if(inQuery === outQuery){
+                        flag && (Oispflag = "🆉");
+                        (sheng || city || iisp) && (zhi  = "直连");
+                    } else if (yuan){
+                        flag && (Oispflag = "🅲");
+                        (sheng || city || iisp) && (zhi  = inUsq);
+                    } else {
+                        flag && (Oispflag = "🆇");
+                        (sheng || city || iisp) && (zhi  = "境外");
+                    }
+                }
+          }
+        } else {
+          flag && (Oispflag = "🆉");
+          (sheng || city || iisp) && (zhi  = "直连");
+        }
+
+        flag && (adflag = getflag(outUs));
+        game && (OGame = /game|游戏/i.test(pk.name) ? (flag ? "🎮" : FGF+"Game") : OGame);
+        if (bl) {
+          const rate = matchRateLabel(pk.name);
+          if (rate) {
+            nxx = FGF + rate + "×";
+          }
+        }
+
+        // regexArray.forEach((regex, index) => {if (regex.test(pk.name)) {rename = valueArray[index];}});
+        // 原来这里直接改共享的 FGF，多个节点并发处理时会互相覆盖，导致倍率前的空格时有时无；
+        // 改成每个节点自己算：没有入口参数时不显示入口那一侧的标识和分隔符
+        const hasEntry = !!(iisp || city || sheng);
+        if (!hasEntry) Oispflag = "";
+
+        keyover = keyover.concat(
+            firstN ? firstN + " " : "", Oispflag,Osh,Oct,Oisp,zhi,hasEntry ? FGF : "",adflag,adflag ? " " : "",luodi,OGame,nxx,yuanisp
+            ).filter(ki => ki !== "");
+            // delog(keyover)
+        const overName = keyover.join("");
+        // delog(overName)
+        dns && (pk.server = inQcip);
+        pk.name = overName;
+        pk.qc = inQcip + outQuery;
+      } catch (err) {
+        // 处理失败的节点保留原名，避免被 removels 当无效节点静默删掉
+        pk.qc = "keep:" + pk.name + "|" + (pk.server || "") + ":" + (pk.port || "");
+      }
+    };
+    const runWorker = async () => {
+      while (true) {
+        const idx = nextIdx++;
+        if (idx >= e.length) break;
+        await processNode(e[idx]);
+        done++;
+        if (done % bs === 0 || done === e.length) klog(`处理进度${done}/${ein}`);
+      }
+    };
+    await Promise.all(
+      Array.from({ length: Math.max(1, Math.min(bs, e.length)) }, runWorker)
+    );
+    if (skipped > 0) klog(`时间预算已到，剩余 ${skipped} 个节点保留原名（未查询、未写缓存）`);
     // cs++;
     e = removels(e);
 //     rere = e.length < ein * 0.2 || false;
@@ -474,9 +489,10 @@ async function OUTIA(e) {
     const getHttp = async (reTry) => {
       try {
         let r = ProxyUtils.produce([e], target);
+        const tmo = effTimeout();
         const response = await Promise.race([
-          $.http.get({ url:url, node: r, "policy-descriptor": r, timeout: timeout }),
-          new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), timeout))
+          $.http.get({ url:url, node: r, "policy-descriptor": r, timeout: tmo }),
+          new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), tmo))
         ]);
         const data = JSON.parse(response.body);
         if (data.status === "success") {
@@ -487,7 +503,7 @@ async function OUTIA(e) {
             throw new Error(data.message);
         }
       } catch (error) {
-        if (reTry < maxRE) {
+        if (reTry < maxRE && Date.now() < deadlineAt) {
             await sleep(getRandom()); 
             delog(e.name+"-> [outipApi超时查询次数] "+reTry)
             return getHttp(reTry + 1);
@@ -499,7 +515,7 @@ async function OUTIA(e) {
     };
   
     const resGet = new Promise((resolve, reject) => {
-      if (cd < 1 && onen) return resGet;
+      if (cd < 1 && onen) return reject(new Error("cache miss"));
 
       getHttp(1)
         .then((data) => {
@@ -532,9 +548,10 @@ async function AliD(e) {
 
     const getHttp = async (reTry) => {
       try {
+          const tmo = effTimeout();
           const response = await Promise.race([
-          $.http.get({ url: url, timeout: timeout }),
-          new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), timeout))
+          $.http.get({ url: url, timeout: tmo }),
+          new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), tmo))
         ]);
         const resdata = JSON.parse(response.body);
         if (resdata.length > 0) {
@@ -544,7 +561,7 @@ async function AliD(e) {
           return ("keyn");
         }
       } catch (error) {
-        if (reTry < maxRE) {
+        if (reTry < maxRE && Date.now() < deadlineAt) {
           await sleep(getRandom());
           delog(e + " [->Ali超时查询次数] " + reTry);
           return getHttp(reTry + 1);
@@ -557,7 +574,7 @@ async function AliD(e) {
   
     const resGet = new Promise((resolve, reject) => {
       if (cd < 1 && onen) {
-        return resGet;
+        return reject(new Error("cache miss"));
       } else {
         getHttp(1)
           .then((data) => {
@@ -586,9 +603,10 @@ async function SPEC(e) {
     const url = `https://api-v${keyp}${keypr}.cn/ip?ip=${e}`;
   const getHttp = async (reTry) => {
     try {
+      const tmo = effTimeout();
       const response = await Promise.race([
-        $.http.get({ url: url, timeout: timeout }),
-        new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), timeout))
+        $.http.get({ url: url, timeout: tmo }),
+        new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), tmo))
       ]);
       const resdata = JSON.parse(response.body);
       delog(resdata);
@@ -602,7 +620,7 @@ async function SPEC(e) {
         throw new Error(resdata.message);
       }
     } catch (error) {
-      if (reTry < maxRE) {
+      if (reTry < maxRE && Date.now() < deadlineAt) {
         await sleep(getRandom());
         delog(e + "-> [SP超时查询次数] " + reTry);
         return getHttp(reTry + 1);
@@ -613,7 +631,7 @@ async function SPEC(e) {
     }
   };
   const resGet = new Promise((resolve, reject) => {
-    if (cd < 1 && onen) return resGet;
+    if (cd < 1 && onen) return reject(new Error("cache miss"));
       getHttp(1)
         .then((data) => {
           resolve(data);
@@ -640,9 +658,10 @@ async function INIA(e) {
    const getHttp = async (reTry) => {
        try {
          delog(url)
+           const tmo = effTimeout();
            const response = await Promise.race([
-             $.http.get({ url:url, timeout: timeout }),
-             new Promise((_, reject) => setTimeout(() => reject(new Error("message")), timeout))
+             $.http.get({ url:url, timeout: tmo }),
+             new Promise((_, reject) => setTimeout(() => reject(new Error("message")), tmo))
            ]);
            const data = JSON.parse(response.body);
            if (data.status === "success") {
@@ -653,7 +672,7 @@ async function INIA(e) {
              throw new Error(data.message);
            }
          } catch (error) {
-           if (reTry < maxRE) {
+           if (reTry < maxRE && Date.now() < deadlineAt) {
              await sleep(getRandom());
              delog(e+"-> [inipApi超时查询次数] "+reTry)
              return getHttp(reTry + 1);
@@ -664,7 +683,7 @@ async function INIA(e) {
          }
        };
        const resGet = new Promise((resolve, reject) => {
-         if (cd < 1 && onen) return resGet;
+         if (cd < 1 && onen) return reject(new Error("cache miss"));
          
          getHttp(1)
            .then((data) => {
