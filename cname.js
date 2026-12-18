@@ -40,7 +40,6 @@
 [dnsjx]     将节点域名解析为IP，普通用户不建议使用；
 
 # 逻辑参数
-[clear]     清理信息节点，默认开启；写 clear=false 关闭；
 [bs=]       同时处理几个节点（并发数），默认8；并发太高容易出现请求排队超时（实测 16/48 反而几乎全失败），建议保持 8 左右；
 
 # 缓存参数
@@ -71,8 +70,6 @@ const $ = $substore;
 const iar = $arguments;
 const FGF = iar.fgf == undefined ? " " : decodeURI(iar.fgf),FGFS = FGF,debug = iar.debug;
 const { yw, bl, iisp, yisp, yun, city, flag, game, yuan, sheng, offtz, snone: numone} = iar;
-// 信息节点过滤：默认开启，clear=false / 0 / off / no 关闭（与 rename.js 一致）
-const clear = iar.clear === undefined ? true : !/^(false|0|off|no)$/i.test(String(iar.clear).trim());
 const h = iar.h ? decodeURI(iar.h) : "",min = iar.min ? decodeURI(iar.min) : "",tzname = iar.tz ? decodeURI(iar.tz) : "",firstN = iar.name ? decodeURI(iar.name) : "";
 const XHFGF = iar.sn == undefined ? " " : decodeURI(iar.sn),{ isLoon: isLoon, isSurge: isSurge } = $substore.env, dns = iar.dnsjx,target = isLoon ? "Loon" : isSurge ? "Surge" : undefined,keypr= "peedtest";
 let cd = iar.cd ? iar.cd : 460, timeout = iar.timeout ? iar.timeout : 2000, writet = "", innum = 1728e5, loontrue = false, onen = false, Sue = false
@@ -103,16 +100,6 @@ if (min !== "") {
   writet = $.write(JSON.stringify(innum), EXPIRATION_KEY);
 }
 let TIMEDKEY = $.read(EXPIRATION_KEY);
-// 信息节点关键词：与 rename.js 的 INVALID_LABELS 同源，改动时两边对照。
-// 这里保留了 cname.js 原来多出来的词（邀请、返利、循环等）；不收容易误判正常节点名的
-// next/left/support/group/群，也不收旧版的 \d\s?g（会误删「香港 5G」这类节点）
-const INVALID_LABELS = [
-  "(?:套餐|到期|过期|已用|剩余|有效|版本|失联|官网|官方|网址|网站|官址|备用|客服|获取|订阅|流量|下次|联系|邮箱|工单|拉取|邀请|返利|循环|禁止|使用|国内|国际|国外|贩卖|倒卖|防止)",
-  "(?:\\b(?:plans?|expir\\w*|used|totals?|valid\\w*|official|websites?|backups?|subscription|traffic|contacts?|emails?|use|tickets?)\\b|⏳|📅)",
-  "(?:https?://|t\\.me/)"
-];
-const invalidRegs = INVALID_LABELS.map(pattern => new RegExp(pattern, "i"));
-
 // 倍率解析与 rename.js 同源：支持上标（ˣ²）、前缀（x0.2）、数字在前（0.5x / 3倍）；
 // cname 额外保留了旧版就支持的「倍率2」「倍率 2」写法，改动时两边对照
 const RATE_LABELS = [
@@ -205,7 +192,6 @@ async function operator(e) {
 
   klog(`设定api超时: ${zhTime(timeout)}`);
   klog(`有缓api超时: ${zhTime(cd)}`);
-  if (clear) e = e.filter((item) => !invalidRegs.some(reg => reg.test(item.name)));
   let o = 0,Pushtd = "",intimed = "",stops = false;
   //   do {
     while (o < e.length && !stops) {

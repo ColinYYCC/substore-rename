@@ -103,15 +103,12 @@ async function main() {
   eq('孤立的 2 X 不算倍率', await run({ bl: true }, nodes(['香港 2 X 03'])), ['美国 01']);
   eq('多节点倍率空格一致', await run({ bl: true }, nodes(['香港 0.5x 04', '日本 0.5x 03'])), ['美国 0.5× 01', '美国 0.5× 02']);
 
-  console.log('\n=== 2. 信息节点过滤（clear）===');
-  eq('默认：保留 5G / Next / 群组 / left / support，清掉备用与套餐',
-    await run({}, nodes(['香港 5G 01', '香港 Next 01', '香港 群组 01', '香港 left 01', '香港 support 01', '香港 备用', '套餐到期：2026'])),
-    ['美国 01', '美国 02', '美国 03', '美国 04', '美国 05']);
-  eq('clear=false：全部保留',
-    await run({ clear: 'false' }, nodes(['香港 5G 01', '香港 备用', '套餐到期：2026'])),
+  console.log('\n=== 2. 不再过滤信息节点 ===');
+  eq('信息节点也照常处理',
+    await run({}, nodes(['剩余流量：100GB', '套餐到期：2026', '香港 5G 01'])),
     ['美国 01', '美国 02', '美国 03']);
-  eq('旧关键词仍然拦截（邀请返利）',
-    await run({}, nodes(['香港 邀请返利', '香港 5G 01'])),
+  eq('传入 clear=false 也不改变行为',
+    await run({ clear: 'false' }, nodes(['香港 备用'])),
     ['美国 01']);
 
   console.log('\n=== 3. 国旗、机场名前缀与分隔符 ===');
@@ -194,9 +191,9 @@ async function main() {
     eq('country=德意志联邦共和国 → 德国', (await runWith({}, nodes(['香港 01']), { httpGet: geoMock('德意志联邦共和国', 'DE', 'Frankfurt') })).names, ['德国 01']);
   }
   {
-    // 带 URL 的信息节点（如 tg群组）默认被 clear 过滤
+    // 带 URL 的信息节点也不再被过滤
     const r = await runWith({}, nodes(['tg群组: https://t.me/x', '香港 5G 01']));
-    eq('URL 信息节点被过滤', r.names, ['美国 01']);
+    eq('URL 信息节点不再被过滤', r.names, ['美国 01', '美国 02']);
   }
 
   console.log('\n=== 6. 预算跳过与失败节点区分 ===');
