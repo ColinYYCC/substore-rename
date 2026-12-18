@@ -49,7 +49,6 @@
 
 # 超时参数
 [timeout=]  每次接口请求的超时上限，默认2000ms；
-[re=]       查询失败后的重试次数，默认2；同步场景建议设0（不重试，避免被慢节点拖到超时）；
 [budget=]   总耗时预算（毫秒），默认 7000；用完后剩余节点直接丢弃、不查也不写缓存，下次再查；传 0 = 不限时；
 [cd=]       设成小于1时，有缓存就直接读缓存、不再请求接口；默认460；
 
@@ -77,12 +76,6 @@ const clear = iar.clear === undefined ? true : !/^(false|0|off|no)$/i.test(Strin
 const h = iar.h ? decodeURI(iar.h) : "",min = iar.min ? decodeURI(iar.min) : "",tzname = iar.tz ? decodeURI(iar.tz) : "",firstN = iar.name ? decodeURI(iar.name) : "";
 const XHFGF = iar.sn == undefined ? " " : decodeURI(iar.sn),{ isLoon: isLoon, isSurge: isSurge } = $substore.env, dns = iar.dnsjx,target = isLoon ? "Loon" : isSurge ? "Surge" : undefined,keypr= "peedtest";
 let cd = iar.cd ? iar.cd : 460, timeout = iar.timeout ? iar.timeout : 2000, writet = "", innum = 1728e5, loontrue = false, onen = false, Sue = false
-// 重试次数：默认 2 次；同步场景可传 re=0，避免每批被慢节点拖到超过 Loon 的等待上限
-const maxRE = (() => {
-  if (iar.re === undefined || iar.re === null || String(iar.re).trim() === '') return 2;
-  const n = Number(iar.re);
-  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 2;
-})();
 // 总耗时预算（毫秒）：给同步请求留出在 Loon 放弃脚本（约 20 秒）前返回的余量。
 // 预算用完后，剩下没查的节点保留原名（不查询、不写缓存），下次运行再接着查。
 // 不传默认 7000（Loon 同步场景安全值）；传 0 = 不限时（适合 Surge 或手动预览）。
@@ -213,7 +206,7 @@ async function operator(e) {
   klog(`设定api超时: ${zhTime(timeout)}`);
   klog(`有缓api超时: ${zhTime(cd)}`);
   if (clear) e = e.filter((item) => !invalidRegs.some(reg => reg.test(item.name)));
-  let o = 0,Pushtd = "",intimed = "",stops = false,rere=false;
+  let o = 0,Pushtd = "",intimed = "",stops = false;
   //   do {
     while (o < e.length && !stops) {
       const batchs = e.slice(o, o + 1);
@@ -419,12 +412,7 @@ async function operator(e) {
       Array.from({ length: Math.max(1, Math.min(bs, e.length)) }, runWorker)
     );
     if (budgetSkipped > 0) klog(`时间预算已到，丢弃 ${budgetSkipped} 个未查询节点（不写入输出/Gist，下次同步再查）`);
-    // cs++;
     e = removels(e);
-//     rere = e.length < ein * 0.2 || false;
-//     (rere && cs === 1) && (cd = timeout,await sleep(50));
-//   } while (rere && cs < 2);
-//   cs < 3 && (klog("任务执行次数: " + cs));
   e = removeqc(e);
   e = jxh(e);
   // if (firstN !== "") {e.forEach((pk) => {pk.name = firstN + " " + pk.name;});}
@@ -463,21 +451,13 @@ function getflag(e) {
     .map((e) => 127397 + e.charCodeAt());
   return String.fromCodePoint(...t).replace(/🇹🇼/g, "🇨🇳");
 }
-function sleep(e) {
-  return new Promise((t) => setTimeout(t, e));
-}
-
 let apiRead = 0,apiw = 0;
 // 旧版本遗留的失败缓存标记：当作缓存未命中重新查询，避免被当成正常落地数据
 const isLegacyFailedCache = (v) => !!(v && v.__cnameFailed);
 // countryCode -> 标准中文名（取自 rename.js 的国家表，保持一致；用于修正接口偶发的英文/生僻译名，如 South Korea、德意志联邦共和国）
 const COUNTRY_ZH = {"HK":"香港","US":"美国","TW":"台湾","JP":"日本","KR":"韩国","SG":"新加坡","IN":"印度","TH":"泰国","AE":"阿联酋","MY":"马来西亚","ID":"印度尼西亚","GB":"英国","DE":"德国","FR":"法国","CH":"瑞士","TR":"土耳其","AU":"澳大利亚","NZ":"新西兰","BY":"白俄罗斯","RU":"俄罗斯","AF":"阿富汗","AX":"奥兰群岛","AL":"阿尔巴尼亚","DZ":"阿尔及利亚","AD":"安道尔","AO":"安哥拉","AR":"阿根廷","AM":"亚美尼亚","AT":"奥地利","AZ":"阿塞拜疆","BH":"巴林","BD":"孟加拉","BB":"巴巴多斯","BE":"比利时","BZ":"伯利兹","BJ":"贝宁","BM":"百慕达","BT":"不丹","BO":"玻利维亚","BA":"波斯尼亚和黑塞哥维那","BW":"博茨瓦纳","BR":"巴西","VG":"英属维京群岛","BN":"文莱","BG":"保加利亚","BF":"布基纳法索","BI":"布隆迪","KH":"柬埔寨","CM":"喀麦隆","CA":"加拿大","CV":"佛得角","KY":"开曼群岛","CF":"中非共和国","TD":"乍得","CL":"智利","CO":"哥伦比亚","KM":"科摩罗","CD":"刚果(金)","CG":"刚果(布)","CR":"哥斯达黎加","CI":"科特迪瓦","HR":"克罗地亚","CU":"古巴","CW":"库拉索","CY":"塞浦路斯","CZ":"捷克","DK":"丹麦","DJ":"吉布提","DO":"多米尼加","EC":"厄瓜多尔","EG":"埃及","SV":"萨尔瓦多","GQ":"赤道几内亚","ER":"厄立特里亚","EE":"爱沙尼亚","SZ":"斯威士兰","ET":"埃塞俄比亚","FO":"法罗群岛","FJ":"斐济","FI":"芬兰","GA":"加蓬","GM":"冈比亚","GE":"格鲁吉亚","GH":"加纳","GI":"直布罗陀","GR":"希腊","GL":"格陵兰","GU":"关岛","GT":"危地马拉","PG":"巴布亚新几内亚","GN":"几内亚","GY":"圭亚那","HT":"海地","HN":"洪都拉斯","HU":"匈牙利","IS":"冰岛","IR":"伊朗","IQ":"伊拉克","IE":"爱尔兰","IM":"马恩岛","IL":"以色列","IT":"意大利","JM":"牙买加","JO":"约旦","KZ":"哈萨克斯坦","KE":"肯尼亚","KW":"科威特","KG":"吉尔吉斯斯坦","LA":"老挝","LV":"拉脱维亚","LB":"黎巴嫩","LS":"莱索托","LR":"利比里亚","LY":"利比亚","LI":"列支敦士登","LT":"立陶宛","LU":"卢森堡","MO":"澳门","MK":"北马其顿","MG":"马达加斯加","MW":"马拉维","MV":"马尔代夫","SO":"索马里","ML":"马里","MT":"马耳他","MH":"马绍尔群岛","MR":"毛里塔尼亚","MU":"毛里求斯","MX":"墨西哥","FM":"密克罗尼西亚","MD":"摩尔多瓦","MC":"摩纳哥","MN":"蒙古","ME":"黑山","MA":"摩洛哥","MZ":"莫桑比克","MM":"缅甸","NA":"纳米比亚","NP":"尼泊尔","NL":"荷兰","NI":"尼加拉瓜","NE":"尼日尔","NG":"尼日利亚","KP":"朝鲜","NO":"挪威","OM":"阿曼","PK":"巴基斯坦","PW":"帕劳","PS":"巴勒斯坦","PA":"巴拿马","PY":"巴拉圭","PE":"秘鲁","PH":"菲律宾","PL":"波兰","PT":"葡萄牙","PR":"波多黎各","QA":"卡塔尔","RE":"留尼汪","RO":"罗马尼亚","RW":"卢旺达","SM":"圣马力诺","KN":"圣基茨和尼维斯","LC":"圣卢西亚","VC":"圣文森特和格林纳丁斯","SA":"沙特阿拉伯","SN":"塞内加尔","RS":"塞尔维亚","SC":"塞舌尔","SL":"塞拉利昂","SK":"斯洛伐克","SI":"斯洛文尼亚","SB":"所罗门群岛","ZA":"南非","SS":"南苏丹","ES":"西班牙","LK":"斯里兰卡","SD":"苏丹","SR":"苏里南","SE":"瑞典","SY":"叙利亚","TJ":"塔吉克斯坦","TZ":"坦桑尼亚","TL":"东帝汶","TG":"多哥","TO":"汤加","TT":"特立尼达和多巴哥","TN":"突尼斯","TM":"土库曼斯坦","VI":"美属维京群岛","UG":"乌干达","UA":"乌克兰","UY":"乌拉圭","UZ":"乌兹别克斯坦","VU":"瓦努阿图","VA":"梵蒂冈","VE":"委内瑞拉","VN":"越南","EH":"西撒哈拉","YE":"也门","ZM":"赞比亚","ZW":"津巴布韦"};
-// 出口 IP 回显接口：均返回纯文本 IP，经节点访问，失败时按顺序切换下一个
-const ECHO_URLS = [
-  "http://api.ipify.org",
-  "https://api.ipify.org",
-  "https://ipinfo.io/ip"
-];
+// 出口 IP 只尝试这一个回显接口：每个节点只有一次机会，失败就直接丢弃，不切换备用接口
+const ECHO_URL = "http://api.ipify.org";
 
 // 归属地统一走国内接口：本地可直连、响应快，国内外 IP 都能查，并返回 countryCode
 function normalizeCountry(name, code) {
@@ -508,112 +488,80 @@ async function OUTIA(e) {
     return cached;
   }
 
-    const getHttp = async (reTry) => {
-      try {
-        if (Date.now() >= deadlineAt) throw new Error("budget exhausted");
-        let r = ProxyUtils.produce([e], target);
-        const tmo = effTimeout();
-        const url = ECHO_URLS[(reTry - 1) % ECHO_URLS.length];
-        const response = await Promise.race([
-          $.http.get({ url: url, node: r, "policy-descriptor": r, timeout: tmo }),
-          new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), tmo))
-        ]);
-        const exitIp = String((response && response.body) || "").trim();
-        if (!isIpAddress(exitIp)) throw new Error("出口 IP 无法识别");
-        // 只把“取出口 IP”这一步放在节点上；归属地走直连国内接口，避免节点限制/超时
-        const geo = await SPEC(exitIp);
-        const data = {
-          status: "success",
-          country: geo.country,
-          countryCode: geo.countryCode || "",
-          city: geo.city || "",
-          query: exitIp,
-          isp: geo.isp || "",
-          regionName: geo.regionName || ""
-        };
-        scriptResourceCache.set(t, data);
-        return data;
-      } catch (error) {
-        if (reTry < maxRE && Date.now() < deadlineAt) {
-            await sleep(getRandom());
-            delog(e.name + "-> [outipApi超时查询次数] " + reTry);
-            return getHttp(reTry + 1);
-        } else {
-            throw error;
-        }
-      }
+  const getHttp = async () => {
+    if (Date.now() >= deadlineAt) throw new Error("budget exhausted");
+    const r = ProxyUtils.produce([e], target);
+    const tmo = effTimeout();
+    const response = await Promise.race([
+      $.http.get({ url: ECHO_URL, node: r, "policy-descriptor": r, timeout: tmo }),
+      new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), tmo))
+    ]);
+    const exitIp = String((response && response.body) || "").trim();
+    if (!isIpAddress(exitIp)) throw new Error("出口 IP 无法识别");
+    // 只把“取出口 IP”这一步放在节点上；归属地走直连国内接口
+    const geo = await SPEC(exitIp);
+    const data = {
+      status: "success",
+      country: geo.country,
+      countryCode: geo.countryCode || "",
+      city: geo.city || "",
+      query: exitIp,
+      isp: geo.isp || "",
+      regionName: geo.regionName || ""
     };
+    scriptResourceCache.set(t, data);
+    return data;
+  };
 
-    const resGet = new Promise((resolve, reject) => {
-      if (cd < 1 && onen) return reject(new Error("cache miss"));
+  const resGet = new Promise((resolve, reject) => {
+    if (cd < 1 && onen) return reject(new Error("cache miss"));
+    getHttp()
+      .then((data) => {
+        apiw++;
+        resolve(data);
+      })
+      .catch(reject);
+  });
 
-      getHttp(1)
-        .then((data) => {
-          apiw++;
-          resolve(data);
-        })
-        .catch(reject);
-    });
-
-    outipApi.set(t, resGet);
-    return resGet;
-
+  outipApi.set(t, resGet);
+  return resGet;
 }
 
 const ali = new Map();
 async function AliD(e) {
-    const ti =/^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$|^([0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}$/.test(e);
-    if (ti) return e;
-    
-    const t = getaliid(e);
-    if (ali.has(t)) return ali.get(t);
+  const ti = /^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$|^([0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}$/.test(e);
+  if (ti) return e;
 
-    const cached = scriptResourceCache.get(t);
-    if (cached && !isLegacyFailedCache(cached)) {
-      return cached;
+  const t = getaliid(e);
+  if (ali.has(t)) return ali.get(t);
+
+  const cached = scriptResourceCache.get(t);
+  if (cached && !isLegacyFailedCache(cached)) {
+    return cached;
+  }
+
+  const url = `http://223.5.5.5/resolve?name=${e}&type=A&short=1`;
+  const getHttp = async () => {
+    if (Date.now() >= deadlineAt) throw new Error("budget exhausted");
+    const tmo = effTimeout();
+    const response = await Promise.race([
+      $.http.get({ url: url, timeout: tmo }),
+      new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), tmo))
+    ]);
+    const resdata = JSON.parse(response.body);
+    if (resdata.length > 0) {
+      scriptResourceCache.set(t, resdata[0]);
+      return resdata[0];
     }
+    return "keyn";
+  };
 
-        const url = `http://223.5.5.5/resolve?name=${e}&type=A&short=1`;
-
-    const getHttp = async (reTry) => {
-      try {
-          if (Date.now() >= deadlineAt) throw new Error("budget exhausted");
-          const tmo = effTimeout();
-          const response = await Promise.race([
-          $.http.get({ url: url, timeout: tmo }),
-          new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), tmo))
-        ]);
-        const resdata = JSON.parse(response.body);
-        if (resdata.length > 0) {
-          scriptResourceCache.set(t, resdata[0]);
-          return(resdata[0]);
-        } else {
-          return ("keyn");
-        }
-      } catch (error) {
-        if (reTry < maxRE && Date.now() < deadlineAt) {
-          await sleep(getRandom());
-          delog(e + " [->Ali超时查询次数] " + reTry);
-          return getHttp(reTry + 1);
-        } else {
-          throw error;
-        }
-      }
-    };
-  
-    const resGet = new Promise((resolve, reject) => {
-      if (cd < 1 && onen) {
-        return reject(new Error("cache miss"));
-      } else {
-        getHttp(1)
-          .then((data) => {
-            resolve(data);
-          })
-          .catch(reject);
-      }
-    });
-    ali.set(t, resGet);
-    return resGet;
+  const resGet = new Promise((resolve, reject) => {
+    if (cd < 1 && onen) return reject(new Error("cache miss"));
+    getHttp().then(resolve).catch(reject);
+  });
+  ali.set(t, resGet);
+  return resGet;
 }
 
 const spapi = new Map();
@@ -623,51 +571,36 @@ async function SPEC(e) {
 
   if (spapi.has(n)) return spapi.get(n);
 
-
   const cached = scriptResourceCache.get(n);
   if (cached && !isLegacyFailedCache(cached)) {
     return cached;
   }
   if (!isIpAddress(e)) throw new Error("无效的 IP 地址");
 
-    const url = `https://api-v${keyp}${keypr}.cn/ip?ip=${encodeURIComponent(e)}`;
-  const getHttp = async (reTry) => {
-    try {
-      if (Date.now() >= deadlineAt) throw new Error("budget exhausted");
-      const tmo = effTimeout();
-      const response = await Promise.race([
-        $.http.get({ url: url, timeout: tmo }),
-        new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), tmo))
-      ]);
-      const resdata = JSON.parse(response.body);
-      delog(resdata);
-      if (resdata && resdata.data) {
-        const { country: rawCountry, province: o, city: r, isp: i, operator: op, countryCode: c } = resdata.data;
-        // ip 字段用查询时的完整 IP：接口返回的 ip 会把最后一段打码，不能拿来去重
-        const a = { country: normalizeCountry(rawCountry, c), countryCode: c || "", regionName: o || "", city: r || "", isp: i || op || "", ip: e };
-        delog("写入");
-        scriptResourceCache.set(n, a);
-        return a;
-      } else {
-        throw new Error((resdata && (resdata.msg || resdata.message)) || "归属地查询失败");
-      }
-    } catch (error) {
-      if (reTry < maxRE && Date.now() < deadlineAt) {
-        await sleep(getRandom());
-        delog(e + "-> [SP超时查询次数] " + reTry);
-        return getHttp(reTry + 1);
-      } else {
-        throw error;
-      }
+  const url = `https://api-v${keyp}${keypr}.cn/ip?ip=${encodeURIComponent(e)}`;
+  const getHttp = async () => {
+    if (Date.now() >= deadlineAt) throw new Error("budget exhausted");
+    const tmo = effTimeout();
+    const response = await Promise.race([
+      $.http.get({ url: url, timeout: tmo }),
+      new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), tmo))
+    ]);
+    const resdata = JSON.parse(response.body);
+    delog(resdata);
+    if (resdata && resdata.data) {
+      const { country: rawCountry, province: o, city: r, isp: i, operator: op, countryCode: c } = resdata.data;
+      // ip 字段用查询时的完整 IP：接口返回的 ip 会把最后一段打码，不能拿来去重
+      const a = { country: normalizeCountry(rawCountry, c), countryCode: c || "", regionName: o || "", city: r || "", isp: i || op || "", ip: e };
+      delog("写入");
+      scriptResourceCache.set(n, a);
+      return a;
     }
+    throw new Error((resdata && (resdata.msg || resdata.message)) || "归属地查询失败");
   };
+
   const resGet = new Promise((resolve, reject) => {
     if (cd < 1 && onen) return reject(new Error("cache miss"));
-      getHttp(1)
-        .then((data) => {
-          resolve(data);
-        })
-        .catch(reject);
+    getHttp().then(resolve).catch(reject);
   });
   spapi.set(n, resGet);
   return resGet;
@@ -688,10 +621,6 @@ async function INIA(e) {
 }
 
 
-function getRandom() {
-    return Math.floor(Math.random() * (500 - 50 + 1) + 50);
-
-}
 function delog(...arg) {
     if(debug){
         console.log('[CNAME] '+arg);

@@ -127,7 +127,7 @@ async function main() {
     // 全部请求都不返回：预算到期后应放弃并丢弃、不写缓存、并及时返回
     const slow = () => new Promise(() => {});
     const t0 = Date.now();
-    const r = await runWith({ budget: '300', bs: '8', timeout: '2000', re: '2' },
+    const r = await runWith({ budget: '300', bs: '8', timeout: '2000' },
       nodes(['香港 01', '日本 01']), { httpGet: slow });
     const elapsed = Date.now() - t0;
     eq('预算耗尽：未查询节点被丢弃', r.names, []);
@@ -151,7 +151,7 @@ async function main() {
   {
     // 与原版一致：查询失败的节点被移除，不写缓存
     const dead = async () => { throw new Error('timeout'); };
-    const r = await runWith({ timeout: '150', re: '0' }, nodes(['香港 01', '日本 01']), { httpGet: dead });
+    const r = await runWith({ timeout: '150' }, nodes(['香港 01', '日本 01']), { httpGet: dead });
     eq('查询失败：节点被移除', r.names, []);
     eq('查询失败：不写缓存', r.cache.size, 0);
   }
@@ -162,7 +162,7 @@ async function main() {
     const cache = new Map();
     await runWith({ timeout: '150', re: '0' }, list, { httpGet: dead, cache });
     const alive = defaultHttpGet;
-    const r = await runWith({ timeout: '150', re: '0' }, list, { httpGet: alive, cache });
+    const r = await runWith({ timeout: '150' }, list, { httpGet: alive, cache });
     eq('查询失败不缓存：下次运行重新查询并恢复', r.names, ['美国 01']);
   }
   {
@@ -252,22 +252,32 @@ async function main() {
     eq('入口查询不再访问 ip-api.com', seen.some(u => u.includes('ip-api.com')), false);
   }
   {
-    // 主回显接口失败时切换到下一个回显接口
+    // 每个节点只有一次机会：回显失败就直接丢弃，不切换接口、不重试
     let echoAttempts = 0;
     const httpGet = async req => {
       if (req.url.includes('api.ipify.org') || req.url.includes('ipinfo.io')) {
         echoAttempts++;
-        if (echoAttempts === 1) throw new Error('epipe');
-        return { body: '10.0.0.1' };
-      }
-      if (req.url.startsWith('https://api-v3.speedtest.cn/ip?ip=')) {
-        return { body: JSON.stringify({ code: 0, data: { country: '日本', countryCode: 'JP', province: '', city: '东京', isp: 'X', operator: '', ip: '10.0.0.*' } }) };
+        throw new Error('epipe');
       }
       throw new Error('unexpected URL: ' + req.url);
     };
     const r = await runWith({}, nodes(['香港 01']), { httpGet });
-    eq('主回显失败时切换备用回显接口', r.names, ['日本 01']);
-    eq('回显失败后共尝试两次', echoAttempts, 2);
+    eq('回显失败时节点直接丢弃', r.names, []);
+    eq('回显失败只请求一次', echoAttempts, 1);
+  }
+  {
+    // re 不再是参数：传入 re=2 也不能触发重试
+    let echoAttempts = 0;
+    const httpGet = async req => {
+      if (req.url.includes('api.ipify.org') || req.url.includes('ipinfo.io')) {
+        echoAttempts++;
+        throw new Error('epipe');
+      }
+      throw new Error('unexpected URL: ' + req.url);
+    };
+    const r = await runWith({ re: '2' }, nodes(['香港 01']), { httpGet });
+    eq('传入 re=2 也不重试', r.names, []);
+    eq('传入 re=2 仍只请求一次', echoAttempts, 1);
   }
 
   {
