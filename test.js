@@ -94,7 +94,7 @@ console.log('\n=== 7. 过滤行为 ===');
 eq('clear 默认删信息节点',
   run({}, [{ name: '剩余流量：100GB' }, { name: '香港 01' }]), ['香港 01']);
 eq('clear=false 保留信息节点',
-  run({ clear: 'false' }, [{ name: '剩余流量：100GB' }]), ['英国 01']);
+  run({ clear: 'false' }, [{ name: '套餐到期：2026-01-01' }]), ['套餐到期：2026-01-01']);
 eq('默认保留未匹配节点',
   run({}, [{ name: 'mystery-node' }]), ['mystery-node']);
 eq('nm=false 时才丢弃未匹配节点',
@@ -121,7 +121,7 @@ const RR = [
 ];
 eq('rateRange=2| 只留 >=2（无倍率节点保留）',
   run({ rateRange: '2|' }, RR), ['香港 01', '香港 02', '香港 03']);
-eq('rateRange=2| 不配 bl 也生效',
+eq('rateRange=2| 配 bl 时显示倍率',
   run({ rateRange: '2|', bl: true }, RR), ['香港 01 [2×]', '香港 02 [3×]', '香港 03']);
 eq('rateRange=|1 只留 <=1',
   run({ rateRange: '|1' }, RR), ['香港 01', '香港 02', '香港 03']);
@@ -233,7 +233,8 @@ console.log('\n=== 15. 字段保留 ===');
 console.log('\n=== 16. 边界 ===');
 eq('空数组', run({}, []), []);
 eq('单节点', run({}, [{ name: '香港' }]), ['香港 01']);
-eq('无 name 字段不崩（原样透传）', run({}, [{ name: '' }]), ['']);
+eq('空 name 不崩（原样透传）', run({}, [{ name: '' }]), ['']);
+eq('无 name 字段不崩（原样透传）', run({}, [{ type: 'ss' }]), [undefined]);
 
 console.log('\n=== 17. 裸参数兼容（无值的 #flag 风格）===');
 eq('裸参数传空串仍生效', run({ flag: '', one: '' }, [{ name: '香港 01' }]), ['🇭🇰 香港']);
@@ -261,8 +262,8 @@ eq('customLabel 被忽略（不生成标签）',
   run({ customLabel: 'IPLC|家宽' }, [{ name: '香港 家宽 IPLC 01' }]), ['香港 01']);
 eq('sortNodes 被忽略（排序改用 sort）',
   run({ sortNodes: 'true' }, [{ name: '日本 01' }, { name: '香港 01' }]), ['日本 01', '香港 01']);
-eq('idxPad 被忽略（仍两位补零）',
-  run({ idxPad: '1' }, [{ name: '香港 a' }, { name: '香港 b' }]), ['香港 01', '香港 02']);
+eq('indexLabelSep 被忽略（不用 cwbitz 的 #1 写法）',
+  run({ indexLabelSep: '#' }, [{ name: '香港 a' }, { name: '香港 b' }]), ['香港 01', '香港 02']);
 
 console.log('\n=== 20. 国家表修正：别名里未分组的分支 ===');
 eq('IPLC 里的 LC 不再被当成圣卢西亚',
@@ -347,6 +348,55 @@ eq('信息节点仍然会被清理',
     { name: 'TG群：@abc' }, { name: 'Remaining Traffic: 10GB' }, { name: '香港 01' },
   ]),
   ['香港 01']);
+
+console.log('\n=== 28. 国家表修正：错别字、遗漏与包含关系 ===');
+eq('Curaçao 不再被判成安哥拉',
+  run({}, [{ name: 'Curaçao 01' }, { name: 'Curacao 02' }]), ['库拉索 01', '库拉索 02']);
+eq('刚果(金)的全称不再被判成刚果(布)',
+  run({}, [{ name: 'Democratic Republic of the Congo 01' }, { name: '刚果民主共和国 02' }, { name: 'Republic of the Congo 03' }, { name: '刚果共和国 04' }]),
+  ['刚果(金) 01', '刚果(金) 02', '刚果(布) 01', '刚果(布) 02']);
+eq('毛里塔尼亚（标准译名）',
+  run({}, [{ name: '毛里塔尼亚 01' }, { name: '毛里塔尼亞 02' }, { name: 'Mauritania 03' }, { name: '毛利塔尼亚 04' }]),
+  ['毛里塔尼亚 01', '毛里塔尼亚 02', '毛里塔尼亚 03', '毛里塔尼亚 04']);
+eq('大阪 被识别为日本',
+  run({}, [{ name: '大阪 01' }, { name: '大坂 02' }]), ['日本 01', '日本 02']);
+eq('补充常用写法：百慕大、汉城、纽西兰、白罗斯、Macau、蒲隆地',
+  run({}, ['百慕大', '汉城', '纽西兰', '白罗斯', 'Macau', '蒲隆地'].map((n, i) => ({ name: n + ' 0' + (i + 1) }))),
+  ['百慕达 01', '韩国 01', '新西兰 01', '白俄罗斯 01', '澳门 01', '布隆迪 01']);
+eq('Guinea-Bissau 不再被判成几内亚（未匹配节点排在最后）',
+  run({}, [{ name: 'Guinea-Bissau 01' }, { name: 'Guinea 02' }]), ['几内亚 01', 'Guinea-Bissau 01']);
+eq('abs=all 下新增写法同样生效',
+  run({ abs: 'all' }, [{ name: '大阪01' }, { name: '毛里塔尼亚02' }, { name: '刚果民主共和国03' }]),
+  ['日本 01', '毛里塔尼亚 01', '刚果(金) 01']);
+
+console.log('\n=== 29. 线路表：CN2 与 CN2 GIA 分开 ===');
+eq('单独的 CN2 标为 CN2，不再一律标成 CN2 GIA',
+  run({ blgd: true }, [{ name: '香港 CN2 01' }, { name: '香港 CN2 GT 02' }, { name: '香港 GIA 03' }, { name: '香港 CN2 GIA 04' }]),
+  ['香港 01 [CN2]', '香港 02 [CN2]', '香港 03 [CN2 GIA]', '香港 04 [CN2 GIA]']);
+
+console.log('\n=== 30. blockquic 对未匹配节点同样生效 ===');
+{
+  eq('blockquic=on：未匹配节点也写入 block-quic',
+    load({ blockquic: 'on' })([{ name: 'mystery' }, { name: '香港 01' }]).map(n => n['block-quic']), ['on', 'on']);
+  const input = [{ name: 'mystery', 'block-quic': 'on' }, { name: '香港 01', 'block-quic': 'on' }];
+  eq('不写 blockquic：未匹配节点上的 block-quic 同样被移除',
+    load({})(input).map(n => n['block-quic']), [undefined, undefined]);
+  eq('传入的节点对象未被改动', input,
+    [{ name: 'mystery', 'block-quic': 'on' }, { name: '香港 01', 'block-quic': 'on' }]);
+}
+
+console.log('\n=== 31. sn= 用 emoji 作分隔符 ===');
+eq('sn=🔥 不会被切成两半', run({ sn: '\u{1F525}' }, [{ name: '香港 01' }]), ['香港🔥01']);
+
+console.log('\n=== 32. Node.js 下可直接 require ===');
+let required = {};
+try { required = require(path.join(__dirname, 'rename.js')); } catch (e) { /* 加载失败时保持空对象，由下面的断言报出来 */ }
+eq('require 后能拿到 operator', typeof required.operator, 'function');
+
+console.log('\n=== 33. rateRange 组合规则：区间之间取「或」，取反只对单个区间生效 ===');
+const ORR = [{ name: '香港 1x' }, { name: '香港 3x' }, { name: '香港 6x' }, { name: '香港 无倍率' }];
+eq('!1.5|,2|5 = 小于 1.5 或在 2–5 之间', run({ rateRange: '!1.5|,2|5' }, ORR), ['香港 01', '香港 02', '香港 03']);
+eq('两个取反区间同时写等于不筛选', run({ rateRange: '!1|2,!4|5' }, ORR), ['香港 01', '香港 02', '香港 03', '香港 04']);
 
 console.log('\n========================================');
 console.log('通过 ' + pass + ' 项，失败 ' + fail + ' 项');

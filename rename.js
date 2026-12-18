@@ -6,7 +6,7 @@
  *
  * 设计来源
  *   参数体系：# 短参数、URL 拼接习惯 —— 沿用 Keywos/rule 体系
- *   识别引擎：201 条国家表 / 19 条线路表 / 倍率 / 标签重组 / 三级排序 —— 取自 cwbitz
+ *   识别引擎：201 条国家表 / 20 条线路表 / 倍率 / 标签重组 / 三级排序 —— 取自 cwbitz（线路表补充了 CN2）
  *   序号样式：01、02、03（两位补零），而非 cwbitz 的 #1
  *
  * 参数拼接
@@ -23,31 +23,34 @@
  *   flag           节点前加国旗（默认不加；out=gq/flag 时不重复加）
  *   one            单节点地区不显示序号
  *   name=机场名    添加机场名前缀
- *   nf             机场名置顶（本版 head 为默认，nf 为兼容保留）
+ *   nf             兼容保留，不生效（机场名默认就置于最前）
  *   sn=符号        国家标签与序号之间的分隔符，默认空格
  *   fgf=符号       国旗与后续内容之间的分隔符，默认空格
  *   blkey=词1+词2  保留关键词，支持 词>新名，如 GPT>ChatGPT+IPLC
- *   blgd           保留线路标识（走 19 条线路表）
+ *   blgd           保留线路标识（走 20 条线路表；单独的 CN2 标为 CN2，CN2 GIA 或 GIA 标为 CN2 GIA）
  *   bl             保留倍率标识（如 3×）
  *   nx             只保留 1 倍率与不显示倍率的节点
  *   blnx           只保留高倍率节点（等价 rateRange=2|）
  *   rateRange=区间 精确倍率筛选：2| 表示 >=2，|3 表示 <=3，!1.5| 表示取反，多区间用逗号；显式写时优先于 blnx
+ *                   多个区间之间是「或」的关系，! 只对它后面那一个区间取反（!1.5|,2|5 = 小于 1.5 或在 2–5 之间）；
+ *                   两个取反区间同时写（如 !1|2,!4|5）等于不筛选，要排除多段请改用正向区间
  *   clear          清理信息节点，默认开启
  *   blpx           带倍率或线路标识的节点后置，其余保持原顺序
  *   sort           按国家表顺序分组排序（国家 → 倍率 → 线路）
- *   nm             保留未匹配国家的节点（本版默认保留，nm=false 才丢弃）
- *   blockquic=on|off  控制 QUIC 阻止
+ *   nm             保留未匹配国家的节点（本版默认保留，nm=false 才丢弃；保留下来的排在最后）
+ *   blockquic=on|off  控制 QUIC 阻止（对所有节点生效：on 写入 block-quic，其余情况一律移除）
  *
  * ============ 说明 ============
  *   参数面为 Keywos 短参数，外加 rateRange（精确倍率筛选）；其余 cwbitz 长参数
- *   （countryLabelType、addFlagLabel、customLabel、idxPad 等）不再支持，传入会被忽略。
+ *   （countryLabelType、addFlagLabel、customLabel、indexLabelSep 等）不再支持，传入会被忽略。
  *   不提供自定义标签：blkey 只把命中的关键词（或 词>新名 的新名）保留在名字末尾。
  *   默认不加国旗，需要时显式写 flag。
  *   识别优先级：中文国名 > 英文全称 / 城市 / 国旗 > 两字母代码（同时出现时更具体的优先）。
  *   rateRange / blnx / nx 对「名字里没写倍率」的节点一律保留。
  */
 
-const inArg = $arguments;
+// Sub-Store 会注入 $arguments；Node.js 下直接 require 时没有这个变量，按无参数处理
+const inArg = typeof $arguments !== "undefined" ? $arguments : {};
 
 // ==================== 参数解析 ====================
 // 短参数（裸参数）解析：出现即真；显式 false/0/off/no 才算假
@@ -66,7 +69,8 @@ function flagArg(value, defaultValue = false) {
 function parseSepArg(value, defaultValue) {
   if (typeof value !== 'string') return defaultValue;
   let v = value.trim();
-  if (v.length > 2) v = v.slice(0, 2);
+  // 按字符而不是按码元截断，避免把 emoji 这类字符切成两半
+  if (v.length > 2) v = Array.from(v).slice(0, 2).join('');
   // 只允许符号，排除中英文字符和数字
   if (!/^[^a-zA-Z0-9\u4e00-\u9fa5]+$/.test(v)) return defaultValue;
   return v || defaultValue;
@@ -164,8 +168,8 @@ const COUNTRY_LABELS = [
   { en: "Hong Kong", zh: "香港", code: "HK", flag: "🇭🇰", alias: ["(?:Hong\\s*Kong|HK|🇭🇰)", "(?:香港|(?:深|(?:沪|滬)|呼|京|(?:广|廣)|杭)港)"] },
   { en: "United States", zh: "美国", code: "US", flag: "🇺🇸", alias: ["(?:United\\s*States|USA|America|US|🇺🇸|Los\\s*Angeles|LA|San\\s*Jose|Silicon\\s*Valley|Seattle|San\\s*Francisco|Dallas|Chicago|New\\s*York|Ashburn|Phoenix|Atlanta)", "(?:美国|美國|(?:深|(?:沪|滬)|呼|京|(?:广|廣)|杭)美|洛杉矶|洛杉磯|圣何塞|聖荷西|硅谷|矽谷|西雅图|西雅圖|旧金山|舊金山|三藩(?:市)?|达拉斯|達拉斯|芝加哥|纽约|紐約|阿什本|凤凰城|鳳凰城|亚特兰大|亞特蘭大)"] },
   { en: "Taiwan", zh: "台湾", code: "TW", flag: "🇹🇼", alias: ["(?:Tai\\s*wan|TW|🇹🇼|(?:New\\s*)?Tai\\s*pei|Tao\\s*yuan|Hsin\\s*chu|Tai\\s*chung|Tai\\s*nan|Kao\\s*hsiung)", "(?:台湾|台灣|臺灣|台北|臺北|新北|桃园|桃園|新竹|台中|臺中|台南|臺南|高雄)"] },
-  { en: "Japan", zh: "日本", code: "JP", flag: "🇯🇵", alias: ["(?:Japan|JP|🇯🇵|Tokyo|Osaka|Nagoya|Fukuoka|Sapporo)", "(?:日本|(?:深|(?:沪|滬)|呼|京|(?:广|廣)|杭|中|(?:辽|遼))日|东京|東京|大坂|名古屋|福冈|福岡|札幌)"] },
-  { en: "South Korea", zh: "韩国", code: "KR", flag: "🇰🇷", alias: ["(?:South\\s*Korea|KR|🇰🇷|ROK|Seoul|Busan|Incheon|Inchon|Chuncheon|Daejeon|Gwangju|Daegu)", "(?:韩国|韓國|首尔|首爾|漢城|釜山|仁川|春川|大田|光州|大邱)"] },
+  { en: "Japan", zh: "日本", code: "JP", flag: "🇯🇵", alias: ["(?:Japan|JP|🇯🇵|Tokyo|Osaka|Nagoya|Fukuoka|Sapporo)", "(?:日本|(?:深|(?:沪|滬)|呼|京|(?:广|廣)|杭|中|(?:辽|遼))日|东京|東京|大阪|大坂|名古屋|福冈|福岡|札幌)"] },
+  { en: "South Korea", zh: "韩国", code: "KR", flag: "🇰🇷", alias: ["(?:South\\s*Korea|KR|🇰🇷|ROK|Seoul|Busan|Incheon|Inchon|Chuncheon|Daejeon|Gwangju|Daegu)", "(?:韩国|韓國|首尔|首爾|汉城|漢城|釜山|仁川|春川|大田|光州|大邱)"] },
   { en: "Singapore", zh: "新加坡", code: "SG", flag: "🇸🇬", alias: ["(?:Singapore|SG|🇸🇬)", "(?:新加坡|狮城|獅城|(?:深|(?:沪|滬)|呼|京|(?:广|廣)|杭)新)"] },
   { en: "India", zh: "印度", code: "IN", flag: "🇮🇳", alias: ["(?:India|IN|🇮🇳|Mumbai|Delhi|Bangalore|Kolkata|Chennai)", "(?:印度(?!尼西亚|尼西亞)|孟买|孟買|德里|班加罗尔|班加羅爾|加尔各答|加爾各答|钦奈|清奈|欽奈)"] },
   { en: "Thailand", zh: "泰国", code: "TH", flag: "🇹🇭", alias: ["(?:Thailand|TH|🇹🇭|Bangkok|Chiang\\s*Mai|Phuket)", "(?:泰国|泰國|曼谷|清迈|清邁|普吉|布吉)"] },
@@ -178,8 +182,8 @@ const COUNTRY_LABELS = [
   { en: "Switzerland", zh: "瑞士", code: "CH", flag: "🇨🇭", alias: ["(?:Switzerland|CH|🇨🇭|Zurich|Geneva)", "(?:瑞士|苏黎世|蘇黎世|日内瓦|日內瓦)"] },
   { en: "Turkey", zh: "土耳其", code: "TR", flag: "🇹🇷", alias: ["(?:Turkey|TR|🇹🇷|Türkiye|Istanbul|Ankara)", "(?:土耳其|伊斯坦布尔|伊斯坦堡|安卡拉)"] },
   { en: "Australia", zh: "澳大利亚", code: "AU", flag: "🇦🇺", alias: ["(?:Australia|AU|🇦🇺|Melbourne|Sydney|Brisbane|Perth)", "(?:澳大利亚|澳大利亞|澳洲|土澳|(?:深|(沪|滬)|呼|京|(广|廣)|杭)澳|墨尔本|墨爾本|悉尼|雪梨|布里斯班|布里斯本|珀斯)"] },
-  { en: "New Zealand", zh: "新西兰", code: "NZ", flag: "🇳🇿", alias: ["(?:New\\s*Zealand|NZ|🇳🇿|Auckland|Wellington)", "(?:新西兰|紐西蘭|奥克兰|奧克蘭|惠灵顿|威靈頓|惠靈頓)"] },
-  { en: "Belarus", zh: "白俄罗斯", code: "BY", flag: "🇧🇾", alias: ["(?:Belarus|BY|🇧🇾)", "(?:白俄罗斯|白俄羅斯)"] },
+  { en: "New Zealand", zh: "新西兰", code: "NZ", flag: "🇳🇿", alias: ["(?:New\\s*Zealand|NZ|🇳🇿|Auckland|Wellington)", "(?:新西兰|纽西兰|紐西蘭|奥克兰|奧克蘭|惠灵顿|威靈頓|惠靈頓)"] },
+  { en: "Belarus", zh: "白俄罗斯", code: "BY", flag: "🇧🇾", alias: ["(?:Belarus|BY|🇧🇾)", "(?:白俄罗斯|白俄羅斯|白罗斯|白羅斯)"] },
   { en: "Russia", zh: "俄罗斯", code: "RU", flag: "🇷🇺", alias: ["(?:Russia|RU|🇷🇺|Moscow|(?:Saint|St\\.?)\\s*Petersburg|Novosibirsk)", "(?:俄罗斯|俄羅斯|俄国|俄國|莫斯科|圣彼得堡|聖彼得堡|新西伯利亚|新西伯利亞)"] },
   { en: "Afghanistan", zh: "阿富汗", code: "AF", flag: "🇦🇫", alias: ["(?:Afghanistan|AF|🇦🇫)", "阿富汗"] },
   { en: "Ahvenanmaa", zh: "奥兰群岛", code: "AX", flag: "🇦🇽", alias: ["(?:Ahvenanmaa|AX|🇦🇽)", "(?:奥兰群岛|奧蘭群島)"] },
@@ -197,7 +201,7 @@ const COUNTRY_LABELS = [
   { en: "Belgium", zh: "比利时", code: "BE", flag: "🇧🇪", alias: ["(?:Belgium|BE|🇧🇪)", "(?:比利时|比利時)"] },
   { en: "Belize", zh: "伯利兹", code: "BZ", flag: "🇧🇿", alias: ["(?:Belize|BZ|🇧🇿)", "(?:伯利兹|貝里斯|貝里茲)"] },
   { en: "Benin", zh: "贝宁", code: "BJ", flag: "🇧🇯", alias: ["(?:Benin|BJ|🇧🇯)", "(?:贝宁|貝寧)"] },
-  { en: "Bermuda", zh: "百慕达", code: "BM", flag: "🇧🇲", alias: ["(?:Bermuda|BM|🇧🇲)", "(?:百慕达|百慕達)"] },
+  { en: "Bermuda", zh: "百慕达", code: "BM", flag: "🇧🇲", alias: ["(?:Bermuda|BM|🇧🇲)", "(?:百慕大|百慕达|百慕達)"] },
   { en: "Bhutan", zh: "不丹", code: "BT", flag: "🇧🇹", alias: ["(?:Bhutan|BT|🇧🇹)", "不丹"] },
   { en: "Bolivia", zh: "玻利维亚", code: "BO", flag: "🇧🇴", alias: ["(?:Bolivia|BO|🇧🇴)", "(?:玻利维亚|玻利維亞)"] },
   { en: "Bosnia and Herzegovina", zh: "波斯尼亚和黑塞哥维那", code: "BA", flag: "🇧🇦", alias: ["(?:Bosnia\\s*and\\s*Herzegovina|BiH|BA|🇧🇦)", "(?:波斯尼亚和黑塞哥维那|波斯尼亞和黑塞哥維那|波黑)"] },
@@ -207,7 +211,7 @@ const COUNTRY_LABELS = [
   { en: "Brunei", zh: "文莱", code: "BN", flag: "🇧🇳", alias: ["(?:Brunei|BN|🇧🇳)", "(?:文莱|文萊|汶莱|汶萊)"] },
   { en: "Bulgaria", zh: "保加利亚", code: "BG", flag: "🇧🇬", alias: ["(?:Bulgaria|BG|🇧🇬)", "(?:保加利亚|保加利亞)"] },
   { en: "Burkina Faso", zh: "布基纳法索", code: "BF", flag: "🇧🇫", alias: ["(?:Burkina\\s*Faso|BF|🇧🇫)", "(?:布基纳法索|布基納法索)"] },
-  { en: "Burundi", zh: "布隆迪", code: "BI", flag: "🇧🇮", alias: ["(?:Burundi|BI|🇧🇮)", "(?:布隆迪|布隆迪)"] },
+  { en: "Burundi", zh: "布隆迪", code: "BI", flag: "🇧🇮", alias: ["(?:Burundi|BI|🇧🇮)", "(?:布隆迪|蒲隆地)"] },
   { en: "Cambodia", zh: "柬埔寨", code: "KH", flag: "🇰🇭", alias: ["(?:Cambodia|KH|🇰🇭)", "(?:柬埔寨|高棉)"] },
   { en: "Cameroon", zh: "喀麦隆", code: "CM", flag: "🇨🇲", alias: ["(?:Cameroon|CM|🇨🇲)", "(?:喀麦隆|喀麥隆)"] },
   { en: "Canada", zh: "加拿大", code: "CA", flag: "🇨🇦", alias: ["(?:Canada|CA|🇨🇦)", "加拿大"] },
@@ -218,13 +222,14 @@ const COUNTRY_LABELS = [
   { en: "Chile", zh: "智利", code: "CL", flag: "🇨🇱", alias: ["(?:Chile|CL|🇨🇱)", "智利"] },
   { en: "Colombia", zh: "哥伦比亚", code: "CO", flag: "🇨🇴", alias: ["(?:Colombia|CO|🇨🇴)", "(?:哥伦比亚|哥倫比亞)"] },
   { en: "Comoros", zh: "科摩罗", code: "KM", flag: "🇰🇲", alias: ["(?:Comoros|KM|🇰🇲)", "(?:科摩罗|葛摩)"] },
+  // 刚果(金)必须排在刚果(布)前面：后者的全称「Republic of the Congo」是前者全称的一部分，靠先后顺序区分
+  { en: "Congo-Kinshasa", zh: "刚果(金)", code: "CD", flag: "🇨🇩", alias: ["(?:Democratic\\s*Republic\\s*of\\s*the\\s*Congo|DRC|CD|🇨🇩)", "(?:刚|剛)果(?:[\\(（]?\\s*金[\\)）]?|民主(?:共和国|共和國)?)"] },
   { en: "Congo-Brazzaville", zh: "刚果(布)", code: "CG", flag: "🇨🇬", alias: ["(?:Republic\\s*of\\s*the\\s*Congo|CG|🇨🇬)", "(?:刚|剛)果(?:[\\(（]?\\s*布[\\)）]?)?(?![\\(（]?\\s*金)"] },
-  { en: "Congo-Kinshasa", zh: "刚果(金)", code: "CD", flag: "🇨🇩", alias: ["(?:Democratic\\s*Republic\\s*of\\s*the\\s*Congo|DRC|CD|🇨🇩)", "(?:刚|剛)果[\\(（]?\\s*金[\\)）]?"] },
   { en: "Costa Rica", zh: "哥斯达黎加", code: "CR", flag: "🇨🇷", alias: ["(?:Costa\\s*Rica|CR|🇨🇷)", "(?:哥斯达黎加|哥斯達黎加)"] },
   { en: "Côte d'Ivoire", zh: "科特迪瓦", code: "CI", flag: "🇨🇮", alias: ["(?:Côte\\s*d'Ivoire|Ivory\\s*Coast|CI|🇨🇮)", "(?:科特迪瓦|象牙海岸)"] },
   { en: "Croatia", zh: "克罗地亚", code: "HR", flag: "🇭🇷", alias: ["(?:Croatia|HR|🇭🇷)", "(?:克罗地亚|克羅地亞)"] },
   { en: "Cuba", zh: "古巴", code: "CU", flag: "🇨🇺", alias: ["(?:Cuba|CU|🇨🇺)", "古巴"] },
-  { en: "Curacao", zh: "库拉索", code: "CW", flag: "🇨🇼", alias: ["(?:Curacao|CW|🇨🇼)", "(?:库拉索|庫拉索)"] },
+  { en: "Curacao", zh: "库拉索", code: "CW", flag: "🇨🇼", alias: ["(?:Cura[cç]ao|CW|🇨🇼)", "(?:库拉索|庫拉索)"] },
   { en: "Cyprus", zh: "塞浦路斯", code: "CY", flag: "🇨🇾", alias: ["(?:Cyprus|CY|🇨🇾)", "(?:塞浦路斯|賽普勒斯)"] },
   { en: "Czech Republic", zh: "捷克", code: "CZ", flag: "🇨🇿", alias: ["(?:Czech(?:\\s*Republic)?|Czechia|CZ|🇨🇿)", "捷克"] },
   { en: "Denmark", zh: "丹麦", code: "DK", flag: "🇩🇰", alias: ["(?:Denmark|DK|🇩🇰)", "(?:丹麦|丹麥)"] },
@@ -251,7 +256,7 @@ const COUNTRY_LABELS = [
   { en: "Guam", zh: "关岛", code: "GU", flag: "🇬🇺", alias: ["(?:Guam|Guåhån|GU|🇬🇺)", "(?:关岛|關島)"] },
   { en: "Guatemala", zh: "危地马拉", code: "GT", flag: "🇬🇹", alias: ["(?:Guatemala|GT|🇬🇹)", "(?:危地马拉|瓜地馬拉)"] },
   { en: "Papua New Guinea", zh: "巴布亚新几内亚", code: "PG", flag: "🇵🇬", alias: ["(?:Papua\\s*New\\s*Guinea|PG|🇵🇬)", "(?:巴布亚新几内亚|巴布亞新幾內亞|巴新)"] },
-  { en: "Guinea", zh: "几内亚", code: "GN", flag: "🇬🇳", alias: ["(?:Guinea|GN|🇬🇳)", "(?:几内亚(?!比绍|比紹)|幾內亞(?!比紹))"] },
+  { en: "Guinea", zh: "几内亚", code: "GN", flag: "🇬🇳", alias: ["(?:Guinea(?![\\s\\-]*Bissau)|GN|🇬🇳)", "(?:几内亚(?!比绍|比紹)|幾內亞(?!比紹))"] },
   { en: "Guyana", zh: "圭亚那", code: "GY", flag: "🇬🇾", alias: ["(?:Guyana|GY|🇬🇾)", "(?:圭亚那|圭亞那)"] },
   { en: "Haiti", zh: "海地", code: "HT", flag: "🇭🇹", alias: ["(?:Haiti|HT|🇭🇹)", "海地"] },
   { en: "Honduras", zh: "洪都拉斯", code: "HN", flag: "🇭🇳", alias: ["(?:Honduras|HN|🇭🇳)", "(?:洪都拉斯|宏都拉斯)"] },
@@ -278,7 +283,7 @@ const COUNTRY_LABELS = [
   { en: "Liechtenstein", zh: "列支敦士登", code: "LI", flag: "🇱🇮", alias: ["(?:Liechtenstein|LI|🇱🇮)", "列支敦士登"] },
   { en: "Lithuania", zh: "立陶宛", code: "LT", flag: "🇱🇹", alias: ["(?:Lithuania|LT|🇱🇹)", "立陶宛"] },
   { en: "Luxembourg", zh: "卢森堡", code: "LU", flag: "🇱🇺", alias: ["(?:Luxembourg|Lux|LU|🇱🇺)", "(?:卢森堡|盧森堡)"] },
-  { en: "Macao", zh: "澳门", code: "MO", flag: "🇲🇴", alias: ["(?:Macao|MO|🇲🇴)", "(?:澳门|澳門)"] },
+  { en: "Macao", zh: "澳门", code: "MO", flag: "🇲🇴", alias: ["(?:Macao|Macau|MO|🇲🇴)", "(?:澳门|澳門)"] },
   { en: "North Macedonia", zh: "北马其顿", code: "MK", flag: "🇲🇰", alias: ["(?:(?:North\\s*)?Macedonia|MK|🇲🇰)", "(?:北)?(?:马其顿|馬其頓)"] },
   { en: "Madagascar", zh: "马达加斯加", code: "MG", flag: "🇲🇬", alias: ["(?:Madagascar|MG|🇲🇬)", "(?:马达加斯加|馬達加斯加)"] },
   { en: "Malawi", zh: "马拉维", code: "MW", flag: "🇲🇼", alias: ["(?:Malawi|MW|🇲🇼)", "(?:马拉维|馬拉維)"] },
@@ -287,7 +292,7 @@ const COUNTRY_LABELS = [
   { en: "Mali", zh: "马里", code: "ML", flag: "🇲🇱", alias: ["(?:Mali|ML|🇲🇱)", "(?:马里|馬利)"] },
   { en: "Malta", zh: "马耳他", code: "MT", flag: "🇲🇹", alias: ["(?:Malta|MT|🇲🇹)", "(?:马耳他|馬耳他)"] },
   { en: "Marshall Islands", zh: "马绍尔群岛", code: "MH", flag: "🇲🇭", alias: ["(?:Marshall\\s*Islands|MH|🇲🇭)", "(?:马绍尔群岛|馬紹爾群島)"] },
-  { en: "Mauritania", zh: "毛利塔尼亚", code: "MR", flag: "🇲🇷", alias: ["(?:Mauritania|MR|🇲🇷)", "(?:毛利塔尼亚|茅利塔尼亞)"] },
+  { en: "Mauritania", zh: "毛里塔尼亚", code: "MR", flag: "🇲🇷", alias: ["(?:Mauritania|MR|🇲🇷)", "(?:毛里塔尼亚|毛里塔尼亞|毛利塔尼亚|茅利塔尼亞)"] },
   { en: "Mauritius", zh: "毛里求斯", code: "MU", flag: "🇲🇺", alias: ["(?:Mauritius|MU|🇲🇺)", "(?:毛里求斯|模里西斯|毛里裘斯)"] },
   { en: "Mexico", zh: "墨西哥", code: "MX", flag: "🇲🇽", alias: ["(?:Mexico|MX|🇲🇽)", "墨西哥"] },
   { en: "Micronesia", zh: "密克罗尼西亚", code: "FM", flag: "🇫🇲", alias: ["(?:(?:Federated\\s*States\\s*of\\s*)?Micronesia|FSM|FM|🇫🇲)", "(?:密克罗尼西亚|密克羅尼西亞)"] },
@@ -316,7 +321,7 @@ const COUNTRY_LABELS = [
   { en: "Philippines", zh: "菲律宾", code: "PH", flag: "🇵🇭", alias: ["(?:Philippines|PH|🇵🇭)", "(?:菲律宾|菲律賓)"] },
   { en: "Poland", zh: "波兰", code: "PL", flag: "🇵🇱", alias: ["(?:Poland|Polska|PL|🇵🇱)", "(?:波兰|波蘭)"] },
   { en: "Portugal", zh: "葡萄牙", code: "PT", flag: "🇵🇹", alias: ["(?:Portugal|PT|🇵🇹)", "葡萄牙"] },
-  { en: "Puerto Rico", zh: "波多黎各", code: "PR", flag: "🇵🇷", alias: ["(?:Puerto\\s*Rico|PR|🇵🇷)", "(?:波多黎各|波多黎各)"] },
+  { en: "Puerto Rico", zh: "波多黎各", code: "PR", flag: "🇵🇷", alias: ["(?:Puerto\\s*Rico|PR|🇵🇷)", "(?:波多黎各)"] },
   { en: "Qatar", zh: "卡塔尔", code: "QA", flag: "🇶🇦", alias: ["(?:Qatar|QA|🇶🇦)", "(?:卡塔尔|卡塔爾|卡達)"] },
   { en: "Réunion", zh: "留尼汪", code: "RE", flag: "🇷🇪", alias: ["(?:R(?:é|e)union|RE|🇷🇪)", "(?:留尼汪|留尼旺)"] },
   { en: "Romania", zh: "罗马尼亚", code: "RO", flag: "🇷🇴", alias: ["(?:Romania|RO|🇷🇴)", "(?:罗马尼亚|羅馬尼亞)"] },
@@ -365,7 +370,8 @@ const COUNTRY_LABELS = [
 ];
 
 const LINE_LABELS = [
-  { en: "CN2 GIA", zh: "CN2 GIA", alias: ["(?:cn2\\s*gia|cn2|gia)", null] },
+  { en: "CN2 GIA", zh: "CN2 GIA", alias: ["(?:cn2\\s*gia|gia)", null] },
+  { en: "CN2", zh: "CN2", alias: ["cn2(?!\\s*gia)", null] },
   { en: "AS9929", zh: "AS9929", alias: ["(?:as9929|9929|unicom\\s*9929|china\\s*unicom\\s*9929)", null] },
   { en: "CMI", zh: "CMI", alias: ["(?:cmi|cm-international|china\\s*mobile\\s*international|cmcc\\s*international)", null] },
   { en: "IPLC", zh: "IPLC", alias: ["(?:IPLC|I-P-L-C)", null] },
@@ -480,7 +486,11 @@ function longOrShort(part, long, short) {
 const COUNTRY_MATCHERS = COUNTRY_LABELS.map(country => {
   const fullName = escapeRe(country.en).replace(/ +/g, "[\\s\\-_]+");
   const { long, short } = country.alias[0] ? splitAlias(country.alias[0]) : { long: [], short: [] };
-  const longPattern = long.map(flexWs).concat(fullName).join("|");
+  const longPatterns = long.map(flexWs);
+  // 别名本身已经能匹配完整国名时不再并入英文全名，否则别名里的排除条件会被绕过
+  // （如 Guinea(?!…Bissau)，并入全名后 Guinea-Bissau 又会被判成几内亚）
+  if (!longPatterns.some(p => new RegExp("^(?:" + p + ")$", "iu").test(country.en))) longPatterns.push(fullName);
+  const longPattern = longPatterns.join("|");
   const codePattern = Array.from(new Set(short.concat(country.code || []))).join("|");
   return {
     zh: USE_ZH_INPUT && country.alias[1] ? compileRe(flexWs(country.alias[1]), ZH_LEFT, ZH_RIGHT, absMode === "all") : null,
@@ -652,6 +662,7 @@ function filterByRate(nodes, rangeStr, onlyUnratedOrOne) {
     }
     // 无倍率节点不参与区间过滤（保持原行为）
     if (rate === null || rate === undefined) return true;
+    // 区间之间取「或」，取反只作用于单个区间（与 cwbitz 一致）：两个取反区间同时写等于不筛选
     return ranges.some(({ negation, min, max }) => {
       const inRange = rate >= min && rate <= max;
       return negation ? !inRange : inRange;
@@ -660,7 +671,8 @@ function filterByRate(nodes, rangeStr, onlyUnratedOrOne) {
 }
 
 function parseSep(sep) {
-  return sep.split("");
+  // 按字符而不是按码元拆分，emoji 这类字符才不会被切成两半
+  return Array.from(sep);
 }
 
 
@@ -706,7 +718,7 @@ function sortByGroup(nodes) {
 }
 
 // ==================== 序号：01 / 02 / 03（两位补零）====================
-// 与 cwbitz 的唯一差别：不输出 #1，而是补零的 01，默认用空格连接。
+// 序号部分与 cwbitz 的唯一差别：不输出 #1，而是补零的 01，默认用空格连接。
 function pad2(n) {
   let s = String(n);
   while (s.length < 2) s = "0" + s;
@@ -825,11 +837,18 @@ function operator(nodes) {
     delete node._line;
     delete node._blkey;
     delete node._idxPos;
-    if (blockQuic) node["block-quic"] = "on";
-    else delete node["block-quic"];
+    applyBlockQuic(node);
   });
 
-  return orderedNodes.concat(resultNodes);
+  // 未匹配节点同样按 blockquic 处理，并且也输出副本，不改动传入的节点对象
+  return orderedNodes.concat(resultNodes.map(node => applyBlockQuic({ ...node })));
+}
+
+// blockquic=on 时写入 block-quic，其余情况（包括不写）一律移除
+function applyBlockQuic(node) {
+  if (blockQuic) node["block-quic"] = "on";
+  else delete node["block-quic"];
+  return node;
 }
 
 // ==================== 导出 ====================
