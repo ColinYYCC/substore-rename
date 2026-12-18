@@ -3,7 +3,7 @@
  * 用法：Sub-Store Version 2.14+ 脚本操作里添加：默认48H缓存超时 可参数自定
  * 符号：🅳电信 🅻联通 🆈移动 🅶广电 🅲公司 🆉直连 🎮游戏
  * 作者：@Key @奶茶姐 @小一 @可莉
- * 接口：入口/落地归属地均用国内 api-v3.speedtest.cn（直连可达，国内外 IP 均支持）；出口 IP 经节点访问 ipify/ipinfo 回显接口获取，入口服务器 IP 用阿里 DNS 解析
+ * 接口：入口/落地归属地均用国内 api-v3.speedtest.cn（直连可达，国内外 IP 均支持）；出口 IP 经节点访问 ipify 回显接口获取，入口服务器 IP 用阿里 DNS 解析
  * 功能：根据接口返回的真实结果，重新对节点命名。添加入口城市、落地国家或地区、国内运营商信息，并对这些数据做持久化缓存（48小时有效期），减少API请求次数，提高运行效率。
  * 
  * 参数必须以"#"开头，多个参数使用"&"连接，例如 https://github.com/Keywos/rule/raw/main/cname.js#city&iisp&name=一元
@@ -68,18 +68,26 @@ Surge需要进入[脚本编辑器]→左下角[设置]→[$persistentStore]  [su
 
 const $ = $substore;
 const iar = $arguments;
-const FGF = iar.fgf == undefined ? " " : decodeURI(iar.fgf),FGFS = FGF,debug = iar.debug;
+const safeDecode = (value) => {
+  try { return decodeURI(value); } catch (err) { return String(value); }
+};
+const FGF = iar.fgf == undefined ? " " : safeDecode(iar.fgf),FGFS = FGF,debug = iar.debug;
 const { yw, bl, iisp, yisp, yun, city, flag, game, yuan, sheng, offtz, snone: numone} = iar;
-const h = iar.h ? decodeURI(iar.h) : "",min = iar.min ? decodeURI(iar.min) : "",tzname = iar.tz ? decodeURI(iar.tz) : "",firstN = iar.name ? decodeURI(iar.name) : "";
-const XHFGF = iar.sn == undefined ? " " : decodeURI(iar.sn),{ isLoon: isLoon, isSurge: isSurge } = $substore.env, dns = iar.dnsjx,target = isLoon ? "Loon" : isSurge ? "Surge" : undefined,keypr= "peedtest";
-let cd = iar.cd ? iar.cd : 460, timeout = iar.timeout ? iar.timeout : 2000, writet = "", innum = 1728e5, loontrue = false, onen = false, Sue = false
+const h = iar.h ? safeDecode(iar.h) : "",min = iar.min ? safeDecode(iar.min) : "",tzname = iar.tz ? safeDecode(iar.tz) : "",firstN = iar.name ? safeDecode(iar.name) : "";
+const XHFGF = iar.sn == undefined ? " " : safeDecode(iar.sn),{ isLoon: isLoon, isSurge: isSurge } = $substore.env, dns = iar.dnsjx,target = isLoon ? "Loon" : isSurge ? "Surge" : undefined,keypr= "peedtest";
+const numberArg = (value, fallback) => {
+  const n = Number(value);
+  return Number.isFinite(n) && n >= 0 ? n : fallback;
+};
+let cd = numberArg(iar.cd, 460), timeout = numberArg(iar.timeout, 2000), writet = "", innum = 1728e5, loontrue = false, onen = false, Sue = false
 // 总耗时预算（毫秒）：给同步请求留出在 Loon 放弃脚本（约 20 秒）前返回的余量。
-// 预算用完后，剩下没查的节点保留原名（不查询、不写缓存），下次运行再接着查。
+// 预算用完后，剩下没查的节点直接丢弃（不查询、不写缓存），下次运行再接着查。
 // 不传默认 7000（Loon 同步场景安全值）；传 0 = 不限时（适合 Surge 或手动预览）。
 const budget = (() => {
   if (iar.budget === undefined || iar.budget === null || String(iar.budget).trim() === '') return 7000;
   const n = Number(iar.budget);
-  return Number.isFinite(n) && n > 0 ? n : 0;
+  if (n === 0) return 0;
+  return Number.isFinite(n) && n > 0 ? n : 7000;
 })();
 
 let deadlineAt = Infinity;
@@ -90,11 +98,13 @@ const effTimeout = () => Math.max(200, Math.min(timeout, deadlineAt - Date.now()
 const keyp = "3.s",EXPIRATION_KEY = "#sub-store-csr-expiration-time";
 if (min !== "") {
   Sue = true;
-  innum = parseInt(min, 10) * 6e4;
+  const minValue = Number(min);
+  innum = Number.isFinite(minValue) && minValue > 0 ? minValue * 6e4 : 1728e5;
   writet = $.write(JSON.stringify(innum), EXPIRATION_KEY);
 } else if (h !== "") {
   Sue = true;
-  innum = parseInt(h, 10) * 36e5;
+  const hValue = Number(h);
+  innum = Number.isFinite(hValue) && hValue > 0 ? hValue * 36e5 : 1728e5;
   writet = $.write(JSON.stringify(innum), EXPIRATION_KEY);
 } else {
   writet = $.write(JSON.stringify(innum), EXPIRATION_KEY);
@@ -179,7 +189,7 @@ async function operator(e) {
   }
   // link 模式下从 URL 解析出的参数都是字符串，直接用会让 i += bs 变成字符串拼接
   // （0 + "16" 得到 "016"，下一批 slice 的终点变成 "01616"），分批数量就乱了
-  var bs = parseInt(iar.bs, 10) || 8;
+  var bs = Math.max(1, parseInt(iar.bs, 10) || 8);
   const ein = e.length;
   deadlineAt = budget > 0 ? Date.now() + budget : Infinity;
 /**
@@ -224,15 +234,15 @@ async function operator(e) {
                   loontd = innum;
                 }
                 timedPush = zhTime(
-                  parseInt(readt, 10) - nt + parseInt(loontd, 10)
+                  parseInt(readt, 10) - nt
                 );
               } else if (target === "Surge" && Sue) {
                 timedPush = zhTime(
-                  parseInt(readt, 10) - nt + parseInt(innum, 10)
+                  parseInt(readt, 10) - nt
                 );
               } else {
                 timedPush = zhTime(
-                  parseInt(readt, 10) - nt + parseInt(TIMEDKEY, 10)
+                  parseInt(readt, 10) - nt
                 );
               }
               Pushtd = `, ${timedPush}后过期 \n`;
@@ -247,6 +257,7 @@ async function operator(e) {
     let nextIdx = 0;
     let done = 0;
     let budgetSkipped = 0;
+    const failureReasons = {};
     const processNode = async (pk) => {
       try {
         let keyover = [], Yserver = pk.server,luodi = "",inQcip = "",nxx = "",adflag = "",
@@ -258,9 +269,7 @@ async function operator(e) {
         delog(inServer)
         switch (inServer) { // 入口 server
           case "keyn":
-            isNoAli = true;
-            inServer = Yserver;
-            break;
+            throw new Error("入口 DNS 未解析");
           default:
             pk.keyrk = inServer;
             if (!isNoAli) {
@@ -383,6 +392,8 @@ async function operator(e) {
         // 这些节点不写缓存，下次运行会重新查；只有成功拿到结果的节点才进入输出/Gist。
         const skippedByBudget = Date.now() >= deadlineAt || /budget|cache miss/i.test(String((err && err.message) || err));
         if (skippedByBudget) budgetSkipped++;
+        const reason = failureCategory(err, skippedByBudget);
+        failureReasons[reason] = (failureReasons[reason] || 0) + 1;
       }
     };
     const runWorker = async () => {
@@ -398,9 +409,17 @@ async function operator(e) {
       Array.from({ length: Math.max(1, Math.min(bs, e.length)) }, runWorker)
     );
     if (budgetSkipped > 0) klog(`时间预算已到，丢弃 ${budgetSkipped} 个未查询节点（不写入输出/Gist，下次同步再查）`);
+    const failureSummary = Object.entries(failureReasons).map(([reason, count]) => `${reason}:${count}`).join(", ");
+    if (failureSummary) klog(`失败分类: ${failureSummary}`);
     e = removels(e);
   e = removeqc(e);
   e = jxh(e);
+  e.forEach((pk) => {
+    delete pk.keyrk;
+    delete pk.keyoutld;
+    delete pk.keyinsp;
+    delete pk.keyinipapi;
+  });
   // if (firstN !== "") {e.forEach((pk) => {pk.name = firstN + " " + pk.name;});}
   numone && (e = onee(e));
   let eout = e.length;
@@ -427,6 +446,17 @@ async function operator(e) {
       `${writeklog}${readklog}${Pushtd}${Push}用时:${zhTime(timeDiff)}`
       );}
   return e;
+}
+
+function failureCategory(err, skippedByBudget) {
+  if (skippedByBudget) return "预算或缓存未命中";
+  const message = String((err && err.message) || err || "");
+  if (/入口 DNS|无效的 IP|invalid IP|223\.5\.5\.5|resolve\?name/i.test(message)) return "入口解析";
+  if (/出口 IP|api\.ipify/i.test(message)) return "出口查询";
+  if (/归属地|speedtest/i.test(message)) return "归属地查询";
+  if (/timeout|超时/i.test(message)) return "请求超时";
+  if (/TLS EOF|Socket closed|connect\(\)|Error in connect/i.test(message)) return "网络连接";
+  return "其他";
 }
 
 function getflag(e) {
@@ -535,11 +565,11 @@ async function AliD(e) {
       new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), tmo))
     ]);
     const resdata = JSON.parse(response.body);
-    if (resdata.length > 0) {
-      scriptResourceCache.set(t, resdata[0]);
-      return resdata[0];
+    if (!Array.isArray(resdata) || resdata.length === 0 || !isIpAddress(resdata[0])) {
+      return "keyn";
     }
-    return "keyn";
+    scriptResourceCache.set(t, resdata[0]);
+    return resdata[0];
   };
 
   const resGet = new Promise((resolve, reject) => {
@@ -573,8 +603,12 @@ async function SPEC(e) {
     ]);
     const resdata = JSON.parse(response.body);
     delog(resdata);
-    if (resdata && resdata.data) {
-      const { country: rawCountry, province: o, city: r, isp: i, operator: op, countryCode: c } = resdata.data;
+    const data = resdata && resdata.data;
+    const textField = (value) => value == null || typeof value === "string";
+    if (resdata && (resdata.code === 0 || resdata.code === "0") && data && typeof data === "object" &&
+        textField(data.country) && textField(data.province) && textField(data.city) &&
+        textField(data.isp) && textField(data.operator) && textField(data.countryCode)) {
+      const { country: rawCountry, province: o, city: r, isp: i, operator: op, countryCode: c } = data;
       // ip 字段用查询时的完整 IP：接口返回的 ip 会把最后一段打码，不能拿来去重
       const a = { country: normalizeCountry(rawCountry, c), countryCode: c || "", regionName: o || "", city: r || "", isp: i || op || "", ip: e };
       delog("写入");

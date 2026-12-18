@@ -56,6 +56,7 @@ async function run(args, list) {
 
 async function runWith(args, list, opts = {}) {
   const store = new Map();
+  const logs = [];
   const cache = opts.cache || new Map();
   const ctx = {
     $arguments: args,
@@ -71,15 +72,15 @@ async function runWith(args, list, opts = {}) {
     scriptResourceCache: {
       get: k => cache.get(k),
       set: (k, v) => cache.set(k, v),
-      gettime: () => Date.now()
+      gettime: opts.gettime || (() => Date.now())
     },
-    console: { log: () => {} },
+    console: { log: (...args) => logs.push(args.join(' ')) },
     setTimeout, Date, Promise
   };
   vm.createContext(ctx);
   vm.runInContext(SRC + ';this.__operator = operator;this.__getid = getid;', ctx);
   const out = await ctx.__operator(list.map(n => ({ ...n })));
-  return { names: out.map(n => n.name), cache, getid: ctx.__getid };
+  return { names: out.map(n => n.name), cache, getid: ctx.__getid, raw: out, logs, store };
 }
 
 let pass = 0, fail = 0;
@@ -290,6 +291,64 @@ async function main() {
     };
     const r = await runWith({}, nodes(['入口一', '入口二']), { httpGet });
     eq('入口 IP 不同的节点不会被误去重', r.names, ['日本 01', '日本 02']);
+  }
+
+  console.log('\n=== 8. 异常输入、缓存与输出字段 ===');
+  {
+    // 入口 DNS 没有结果：直接丢弃，不再继续查出口
+    const httpGet = async req => {
+      if (req.url.includes('223.5.5.5')) return { body: '[]' };
+      throw new Error('unexpected URL: ' + req.url);
+    };
+    const r = await runWith({}, [{ name: '香港 01', server: 'example.invalid', port: 443 }], { httpGet });
+    eq('入口 DNS 无结果时节点直接丢弃', r.names, []);
+    eq('入口 DNS 无结果时不写缓存', r.cache.size, 0);
+    eq('入口 DNS 失败有明确分类', r.logs.some(x => x.includes('失败分类: 入口解析:1')), true);
+  }
+  {
+    // 归属地接口返回坏数据：不能写入成功缓存
+    const httpGet = async req => {
+      if (req.url.includes('api.ipify.org')) return { body: '20.0.0.1' };
+      if (req.url.includes('speedtest.cn')) return { body: JSON.stringify({ code: 500, data: { country: 123 } }) };
+      throw new Error('unexpected URL: ' + req.url);
+    };
+    const r = await runWith({}, nodes(['香港 01']), { httpGet });
+    eq('坏归属地数据不会生成节点', r.names, []);
+    eq('坏归属地数据不会写缓存', r.cache.size, 0);
+  }
+  {
+    // 输出节点不携带内部调试字段
+    const r = await runWith({}, nodes(['香港 01']));
+    eq('输出不含 keyrk', Object.prototype.hasOwnProperty.call(r.raw[0], 'keyrk'), false);
+    eq('输出不含调试字段', ['keyoutld', 'keyinsp', 'keyinipapi'].some(k => Object.prototype.hasOwnProperty.call(r.raw[0], k)), false);
+  }
+  {
+    // 过期提示不再把完整 TTL 重复加到剩余时间上
+    const list = nodes(['香港 01']);
+    const probe = await runWith({}, [], {});
+    const id0 = probe.getid(list[0]);
+    const cache = new Map([[id0, { status: 'success', country: '美国', countryCode: 'US', city: '洛杉矶', query: list[0].server, isp: 'X' }]]);
+    const r = await runWith({}, list, { cache, gettime: () => Date.now() + 3600000 });
+    eq('缓存过期提示按剩余时间计算', r.logs.some(x => x.includes('还剩 1小时后过期')), true);
+  }
+  {
+    // 网络层错误有独立分类，不落到“其他”
+    const httpGet = async req => {
+      if (req.url.includes('api.ipify.org')) throw new Error('TLS EOF');
+      throw new Error('unexpected URL: ' + req.url);
+    };
+    const r = await runWith({}, nodes(['香港 01']), { httpGet });
+    eq('TLS EOF 归类为网络连接', r.logs.some(x => x.includes('失败分类: 网络连接:1')), true);
+  }
+  {
+    // 非法 URL 编码不能让整个脚本加载失败
+    const r = await runWith({ name: '100%' }, nodes(['香港 01']));
+    eq('非法百分号参数仍可运行', r.names, ['100% 美国 01']);
+  }
+  {
+    // 非法 h 参数回退到默认 48 小时，不写入 null
+    const r = await runWith({ h: 'abc' }, nodes(['香港 01']));
+    eq('非法 h 参数回退默认有效期', r.store.get('#sub-store-csr-expiration-time'), '172800000');
   }
 
   console.log('\n========================================');
