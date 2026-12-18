@@ -124,13 +124,13 @@ async function main() {
 
   console.log('\n=== 4. 时间预算（budget）===');
   {
-    // 全部请求都不返回：预算到期后应放弃、保留原名、不写缓存、并及时返回
+    // 全部请求都不返回：预算到期后应放弃并丢弃、不写缓存、并及时返回
     const slow = () => new Promise(() => {});
     const t0 = Date.now();
     const r = await runWith({ budget: '300', bs: '8', timeout: '2000', re: '2' },
       nodes(['香港 01', '日本 01']), { httpGet: slow });
     const elapsed = Date.now() - t0;
-    eq('预算耗尽：保留原名', r.names, ['香港 01 01', '日本 01 01']);
+    eq('预算耗尽：未查询节点被丢弃', r.names, []);
     eq('预算耗尽：不写缓存', r.cache.size, 0);
     if (elapsed < 1500) { pass++; console.log('  ok   预算耗尽：及时返回（' + elapsed + 'ms）'); }
     else { fail++; failures.push({ label: '预算耗尽及时返回', a: elapsed, e: '<1500' }); console.log('  FAIL 预算耗尽及时返回: ' + elapsed + 'ms'); }
@@ -143,7 +143,7 @@ async function main() {
     const cache = new Map([[id0, { status: 'success', country: '美国', countryCode: 'US', city: '洛杉矶', query: list[0].server, isp: 'Cloudflare' }]]);
     const slow = () => new Promise(() => {});
     const r = await runWith({ budget: '1' }, list, { httpGet: slow, cache });
-    eq('预算极小：有缓存的节点仍正确重命名', r.names, ['美国 01', '日本 01 01']);
+    eq('预算极小：有缓存的节点仍正确重命名', r.names, ['美国 01']);
     eq('预算极小：未查节点不写缓存', r.cache.size, 1);
   }
 
@@ -201,17 +201,17 @@ async function main() {
 
   console.log('\n=== 6. 预算跳过与失败节点区分 ===');
   {
-    // 时间预算不够没来得及查的节点不算失败，保留原名+序号
+    // 时间预算不够没来得及查的节点直接丢弃，不写入输出/Gist，也不写缓存
     const slow = () => new Promise(() => {});
     const r = await runWith({ budget: '100', timeout: '2000' }, nodes(['香港 01']), { httpGet: slow });
-    eq('预算没来得及查的节点保留原名', r.names, ['香港 01 01']);
+    eq('预算没来得及查的节点直接丢弃', r.names, []);
+    eq('预算没来得及查的节点不写缓存', r.cache.size, 0);
   }
   {
-    // dropfail 开启时，预算跳过未查询的节点也不保留（不写入输出/Gist）
+    // dropfail 不再是参数：传入任何值都不能恢复“保留原名”
     const slow = () => new Promise(() => {});
-    const r = await runWith({ budget: '100', timeout: '2000', dropfail: '1' }, nodes(['香港 01']), { httpGet: slow });
-    eq('dropfail 开启时预算跳过节点被丢弃', r.names, []);
-    eq('dropfail 开启时不写缓存', r.cache.size, 0);
+    const r = await runWith({ budget: '100', timeout: '2000', dropfail: '0' }, nodes(['香港 01']), { httpGet: slow });
+    eq('传入 dropfail=0 也不能恢复保留原名', r.names, []);
   }
 
   console.log('\n=== 7. 归属地接口可达性：不再依赖 ip-api.com ===');
