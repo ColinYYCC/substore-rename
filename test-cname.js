@@ -9,6 +9,19 @@ const vm = require('vm');
 const SRC = fs.readFileSync(path.join(__dirname, 'cname.js'), 'utf8');
 
 // 每个节点用不同的假服务器 IP，避免按「入口 IP + 落地 IP」去重时被合并
+
+// 默认 mock：回显接口返回节点自己的 IP；归属地接口按 IP 返回同一份美国数据
+async function defaultHttpGet(req) {
+  if (req.url.startsWith('https://api-v3.speedtest.cn/ip?ip=')) {
+    const ip = decodeURIComponent(req.url.split('ip=')[1]);
+    return { body: JSON.stringify({ code: 0, data: { country: '美国', countryCode: 'US', province: '加利福尼亚', city: '洛杉矶', isp: 'Cloudflare', operator: '', ip: ip.replace(/\.\d+$/, '.*') } }) };
+  }
+  if (req.url.includes('api.ipify.org') || req.url.includes('ipinfo.io')) {
+    if (!req.node) throw new Error('回显接口应经节点请求');
+    return { body: req.node.split('|')[1] };
+  }
+  throw new Error('unexpected URL: ' + req.url);
+}
 function nodes(names) {
   return names.map((name, i) => ({ name, server: '10.0.0.' + (i + 1), port: 443 }));
 }
@@ -24,12 +37,7 @@ async function run(args, list) {
       write: (v, k) => { store.set(k, v); return true; },
       notify: () => {},
       error: () => {},
-      http: {
-        get: async req => {
-          const ip = req.node.split('|')[1];
-          return { body: JSON.stringify({ status: 'success', country: '美国', countryCode: 'US', city: '洛杉矶', query: ip, isp: 'Cloudflare' }) };
-        }
-      }
+      http: { get: defaultHttpGet }
     },
     ProxyUtils: { produce: arr => 'node|' + arr[0].server },
     scriptResourceCache: {
@@ -57,12 +65,7 @@ async function runWith(args, list, opts = {}) {
       write: (v, k) => { store.set(k, v); return true; },
       notify: () => {},
       error: () => {},
-      http: {
-        get: opts.httpGet || (async req => {
-          const ip = req.node.split('|')[1];
-          return { body: JSON.stringify({ status: 'success', country: '美国', countryCode: 'US', city: '洛杉矶', query: ip, isp: 'Cloudflare' }) };
-        })
-      }
+      http: { get: opts.httpGet || defaultHttpGet }
     },
     ProxyUtils: { produce: arr => 'node|' + arr[0].server },
     scriptResourceCache: {
@@ -121,14 +124,14 @@ async function main() {
 
   console.log('\n=== 4. 时间预算（budget）===');
   {
-    // 全部请求都不返回：预算到期后应放弃、保留原名、不写失败缓存、并及时返回
+    // 全部请求都不返回：预算到期后应放弃、保留原名、不写缓存、并及时返回
     const slow = () => new Promise(() => {});
     const t0 = Date.now();
     const r = await runWith({ budget: '300', bs: '8', timeout: '2000', re: '2' },
       nodes(['香港 01', '日本 01']), { httpGet: slow });
     const elapsed = Date.now() - t0;
     eq('预算耗尽：保留原名', r.names, ['香港 01 01', '日本 01 01']);
-    eq('预算耗尽：不写失败缓存', [...r.cache.values()].filter(v => v && v.__cnameFailed).length, 0);
+    eq('预算耗尽：不写缓存', r.cache.size, 0);
     if (elapsed < 1500) { pass++; console.log('  ok   预算耗尽：及时返回（' + elapsed + 'ms）'); }
     else { fail++; failures.push({ label: '预算耗尽及时返回', a: elapsed, e: '<1500' }); console.log('  FAIL 预算耗尽及时返回: ' + elapsed + 'ms'); }
   }
@@ -141,32 +144,54 @@ async function main() {
     const slow = () => new Promise(() => {});
     const r = await runWith({ budget: '1' }, list, { httpGet: slow, cache });
     eq('预算极小：有缓存的节点仍正确重命名', r.names, ['美国 01', '日本 01 01']);
-    eq('预算极小：未查节点不写失败缓存', [...r.cache.values()].filter(v => v && v.__cnameFailed).length, 0);
+    eq('预算极小：未查节点不写缓存', r.cache.size, 1);
   }
 
-  console.log('\n=== 5. 落地查询备用通道、国家名规范化、URL 信息节点过滤 ===');
+  console.log('\n=== 5. 查询失败、旧失败缓存兼容、国家名规范化、URL 信息节点过滤 ===');
   {
-    // 主通道（经节点 ip-api）失败 → 经节点 ipify 拿出口 IP → 直连 ip-api 按 IP 查归属
-    const httpGet = async req => {
-      if (req.url.includes('api.ipify.org')) {
-        if (!req.node) throw new Error('ipify 应该经节点');
-        return { body: '10.0.0.1' };
-      }
-      if (req.url.includes('ip-api.com/json/10.0.0.1')) {
-        if (req.node) throw new Error('按 IP 查询应走直连');
-        return { body: JSON.stringify({ status: 'success', country: '韩国', countryCode: 'KR', city: '仁川', query: '10.0.0.1', isp: 'X' }) };
-      }
-      throw new Error('timeout');
-    };
-    const r = await runWith({ timeout: '150', re: '0', budget: '3000' }, nodes(['香港 01']), { httpGet });
-    eq('主通道失败时走备用通道仍能重命名', r.names, ['韩国 01']);
+    // 与原版一致：查询失败的节点被移除，不写缓存
+    const dead = async () => { throw new Error('timeout'); };
+    const r = await runWith({ timeout: '150', re: '0' }, nodes(['香港 01', '日本 01']), { httpGet: dead });
+    eq('查询失败：节点被移除', r.names, []);
+    eq('查询失败：不写缓存', r.cache.size, 0);
   }
   {
-    // 国家名规范化：ip-api 偶发英文/生僻译名时按 countryCode 转标准中文名
-    const g1 = async () => ({ body: JSON.stringify({ status: 'success', country: 'South Korea', countryCode: 'KR', city: 'Incheon', query: '10.0.0.1', isp: 'X' }) });
-    eq('country=South Korea → 韩国', (await runWith({}, nodes(['香港 01']), { httpGet: g1 })).names, ['韩国 01']);
-    const g2 = async () => ({ body: JSON.stringify({ status: 'success', country: '德意志联邦共和国', countryCode: 'DE', city: 'Frankfurt', query: '10.0.0.1', isp: 'X' }) });
-    eq('country=德意志联邦共和国 → 德国', (await runWith({}, nodes(['香港 01']), { httpGet: g2 })).names, ['德国 01']);
+    // 查询失败不缓存：下次运行重新查询，节点恢复后能正常改名
+    const list = nodes(['香港 01']);
+    const dead = async () => { throw new Error('timeout'); };
+    const cache = new Map();
+    await runWith({ timeout: '150', re: '0' }, list, { httpGet: dead, cache });
+    const alive = defaultHttpGet;
+    const r = await runWith({ timeout: '150', re: '0' }, list, { httpGet: alive, cache });
+    eq('查询失败不缓存：下次运行重新查询并恢复', r.names, ['美国 01']);
+  }
+  {
+    // 旧版本的 __cnameFailed 记录不能被当成成功数据，应按未命中重新查询
+    const list = nodes(['香港 01']);
+    const probe = await runWith({}, [], {});
+    const id0 = probe.getid(list[0]);
+    const cache = new Map([[id0, { __cnameFailed: true, msg: 'cached failure' }]]);
+    const alive = async req => {
+      if (req.url.startsWith('https://api-v3.speedtest.cn/ip?ip=')) {
+        return { body: JSON.stringify({ code: 0, data: { country: '韩国', countryCode: 'KR', province: '仁川', city: '仁川', isp: 'X', operator: '', ip: '10.0.0.*' } }) };
+      }
+      if (req.url.includes('api.ipify.org') || req.url.includes('ipinfo.io')) return { body: '10.0.0.1' };
+      throw new Error('unexpected URL: ' + req.url);
+    };
+    const r = await runWith({}, list, { httpGet: alive, cache });
+    eq('旧失败缓存记录被忽略并重新查询', r.names, ['韩国 01']);
+  }
+  {
+    // 国家名规范化：接口偶发英文/生僻译名时按 countryCode 转标准中文名
+    const geoMock = (country, countryCode, city) => async req => {
+      if (req.url.startsWith('https://api-v3.speedtest.cn/ip?ip=')) {
+        return { body: JSON.stringify({ code: 0, data: { country, countryCode, province: '', city, isp: 'X', operator: '', ip: '10.0.0.*' } }) };
+      }
+      if (req.url.includes('api.ipify.org') || req.url.includes('ipinfo.io')) return { body: '10.0.0.1' };
+      throw new Error('unexpected URL: ' + req.url);
+    };
+    eq('country=South Korea → 韩国', (await runWith({}, nodes(['香港 01']), { httpGet: geoMock('South Korea', 'KR', 'Incheon') })).names, ['韩国 01']);
+    eq('country=德意志联邦共和国 → 德国', (await runWith({}, nodes(['香港 01']), { httpGet: geoMock('德意志联邦共和国', 'DE', 'Frankfurt') })).names, ['德国 01']);
   }
   {
     // 带 URL 的信息节点（如 tg群组）默认被 clear 过滤
@@ -174,33 +199,83 @@ async function main() {
     eq('URL 信息节点被过滤', r.names, ['美国 01']);
   }
 
-  console.log('\n=== 6. dropfail 丢弃失败节点 ===');
+  console.log('\n=== 6. 预算跳过与失败节点区分 ===');
   {
-    // 默认不开 dropfail：查询失败保留原名+序号
-    const dead = async () => { throw new Error('timeout'); };
-    const r = await runWith({ timeout: '150', re: '0' }, nodes(['香港 01']), { httpGet: dead });
-    eq('默认：查询失败保留原名+序号', r.names, ['香港 01 01']);
-  }
-  {
-    // dropfail=1：查询失败节点被丢弃
-    const dead = async () => { throw new Error('timeout'); };
-    const r = await runWith({ dropfail: '1', timeout: '150', re: '0' }, nodes(['香港 01', '日本 01']), { httpGet: dead });
-    eq('dropfail=1：失败节点丢弃', r.names, []);
-  }
-  {
-    // dropfail=1：命中失败缓存（之前失败记下的）也直接丢弃
-    const list = nodes(['香港 01']);
-    const probe = await runWith({}, [], {});
-    const id0 = probe.getid(list[0]);
-    const cache = new Map([[id0, { __cnameFailed: true, msg: 'cached failure' }]]);
-    const r = await runWith({ dropfail: '1' }, list, { cache });
-    eq('dropfail=1：失败缓存节点直接丢弃', r.names, []);
-  }
-  {
-    // dropfail=1：时间预算不够没来得及查的节点不算失败，不能丢
+    // 时间预算不够没来得及查的节点不算失败，保留原名+序号
     const slow = () => new Promise(() => {});
-    const r = await runWith({ dropfail: '1', budget: '100', timeout: '2000' }, nodes(['香港 01']), { httpGet: slow });
-    eq('dropfail=1：预算没来得及查的节点不丢', r.names, ['香港 01 01']);
+    const r = await runWith({ budget: '100', timeout: '2000' }, nodes(['香港 01']), { httpGet: slow });
+    eq('预算没来得及查的节点保留原名', r.names, ['香港 01 01']);
+  }
+
+  console.log('\n=== 7. 归属地接口可达性：不再依赖 ip-api.com ===');
+  {
+    const seen = [];
+    const httpGet = async req => {
+      seen.push({ url: req.url, viaNode: !!req.node });
+      if (req.url.startsWith('https://api-v3.speedtest.cn/ip?ip=')) {
+        return { body: JSON.stringify({ code: 0, data: { country: '美国', countryCode: 'US', province: '加利福尼亚', city: '洛杉矶', isp: 'Cloudflare', operator: '', ip: '10.0.0.*' } }) };
+      }
+      if (req.url.includes('api.ipify.org') || req.url.includes('ipinfo.io')) return { body: '10.0.0.1' };
+      throw new Error('unexpected URL: ' + req.url);
+    };
+    const r = await runWith({}, nodes(['香港 01']), { httpGet });
+    eq('正常查询成功', r.names, ['美国 01']);
+    eq('全程不访问 ip-api.com', seen.some(x => x.url.includes('ip-api.com')), false);
+    eq('出口回显经节点请求', seen.filter(x => x.url.includes('ipify') || x.url.includes('ipinfo')).every(x => x.viaNode), true);
+    eq('归属地查询直连不经过节点', seen.filter(x => x.url.includes('speedtest.cn')).every(x => !x.viaNode), true);
+  }
+  {
+    // 入口 IP 与落地 IP 不同：国外/港澳台入口信息直接复用国内接口
+    const list = nodes(['香港 01']);
+    const seen = [];
+    const httpGet = async req => {
+      seen.push(req.url);
+      if (req.url.includes('api.ipify.org') || req.url.includes('ipinfo.io')) return { body: '20.0.0.1' };
+      if (req.url.startsWith('https://api-v3.speedtest.cn/ip?ip=')) {
+        const ip = decodeURIComponent(req.url.split('ip=')[1]);
+        if (ip === '10.0.0.1') return { body: JSON.stringify({ code: 0, data: { country: '美国', countryCode: 'US', province: '加利福尼亚', city: '洛杉矶', isp: 'Cloudflare', operator: '', ip: '10.0.0.*' } }) };
+        if (ip === '20.0.0.1') return { body: JSON.stringify({ code: 0, data: { country: '台湾', countryCode: 'TW', province: '台湾', city: '台中市', isp: '中华电信', operator: '', ip: '20.0.0.*' } }) };
+        throw new Error('unexpected IP: ' + ip);
+      }
+      throw new Error('unexpected URL: ' + req.url);
+    };
+    const r = await runWith({ yuan: true, city: true }, list, { httpGet });
+    eq('国外入口与落地都通过国内接口查询且改名成功', r.names, ['美国 台湾 01']);
+    eq('入口与落地各查一次归属地', seen.filter(u => u.includes('speedtest.cn')).length, 2);
+    eq('入口查询不再访问 ip-api.com', seen.some(u => u.includes('ip-api.com')), false);
+  }
+  {
+    // 主回显接口失败时切换到下一个回显接口
+    let echoAttempts = 0;
+    const httpGet = async req => {
+      if (req.url.includes('api.ipify.org') || req.url.includes('ipinfo.io')) {
+        echoAttempts++;
+        if (echoAttempts === 1) throw new Error('epipe');
+        return { body: '10.0.0.1' };
+      }
+      if (req.url.startsWith('https://api-v3.speedtest.cn/ip?ip=')) {
+        return { body: JSON.stringify({ code: 0, data: { country: '日本', countryCode: 'JP', province: '', city: '东京', isp: 'X', operator: '', ip: '10.0.0.*' } }) };
+      }
+      throw new Error('unexpected URL: ' + req.url);
+    };
+    const r = await runWith({}, nodes(['香港 01']), { httpGet });
+    eq('主回显失败时切换备用回显接口', r.names, ['日本 01']);
+    eq('回显失败后共尝试两次', echoAttempts, 2);
+  }
+
+  {
+    // 入口 IP 不同（归属地国家相同）时不能用归属地当去重键，否则会被误合并
+    const httpGet = async req => {
+      if (req.url.includes('api.ipify.org') || req.url.includes('ipinfo.io')) return { body: '20.0.0.1' };
+      if (req.url.startsWith('https://api-v3.speedtest.cn/ip?ip=')) {
+        const ip = decodeURIComponent(req.url.split('ip=')[1]);
+        if (ip === '20.0.0.1') return { body: JSON.stringify({ code: 0, data: { country: '日本', countryCode: 'JP', province: '', city: '东京', isp: 'X', operator: '', ip: '20.0.0.*' } }) };
+        return { body: JSON.stringify({ code: 0, data: { country: '美国', countryCode: 'US', province: '', city: '洛杉矶', isp: 'X', operator: '', ip: ip.replace(/\.\d+$/, '.*') } }) };
+      }
+      throw new Error('unexpected URL: ' + req.url);
+    };
+    const r = await runWith({}, nodes(['入口一', '入口二']), { httpGet });
+    eq('入口 IP 不同的节点不会被误去重', r.names, ['日本 01', '日本 02']);
   }
 
   console.log('\n========================================');

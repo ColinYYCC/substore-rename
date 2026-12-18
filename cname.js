@@ -3,7 +3,7 @@
  * 用法：Sub-Store Version 2.14+ 脚本操作里添加：默认48H缓存超时 可参数自定
  * 符号：🅳电信 🅻联通 🆈移动 🅶广电 🅲公司 🆉直连 🎮游戏
  * 作者：@Key @奶茶姐 @小一 @可莉
- * 接口：入口查询[国内spapi 识别到国外为ip-api] 落地查询[ip-api]
+ * 接口：入口/落地归属地均用国内 api-v3.speedtest.cn（直连可达，国内外 IP 均支持）；出口 IP 经节点访问 ipify/ipinfo 回显接口获取，入口服务器 IP 用阿里 DNS 解析
  * 功能：根据接口返回的真实结果，重新对节点命名。添加入口城市、落地国家或地区、国内运营商信息，并对这些数据做持久化缓存（48小时有效期），减少API请求次数，提高运行效率。
  * 
  * 参数必须以"#"开头，多个参数使用"&"连接，例如 https://github.com/Keywos/rule/raw/main/cname.js#city&iisp&name=一元
@@ -51,7 +51,6 @@
 [timeout=]  每次接口请求的超时上限，默认2000ms；
 [re=]       查询失败后的重试次数，默认2；同步场景建议设0（不重试，避免被慢节点拖到超时）；
 [budget=]   总耗时预算（毫秒），默认 7000；用完后剩余节点保留原名、不查也不写缓存，下次再查；传 0 = 不限时；
-[dropfail]  设为 1/true 时丢弃查询失败的节点（默认关闭：保留原名+序号）；被时间预算跳过的节点不丢；
 [cd=]       设成小于1时，有缓存就直接读缓存、不再请求接口；默认460；
 
 # 其他参数
@@ -59,7 +58,7 @@
 
 异常：如遇问题，Loon可以进入[配置]→[持久化缓存]→[删除指定数据]→输入Key [sub-store-cached-script-resource]并删除缓存。
 Surge需要进入[脚本编辑器]→左下角[设置]→[$persistentStore]  [sub-store-cached-script-resource]删除缓存数据。
-查询失败（超时或接口异常）的节点会保留原名并加序号，不再删除。
+查询失败（超时或接口异常）的节点会被移除（与原版一致）；因时间预算或 cd<1 未命中缓存而没来得及查询的节点保留原名，下次再查。
  */
 
 /**
@@ -85,7 +84,7 @@ const maxRE = (() => {
   return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 2;
 })();
 // 总耗时预算（毫秒）：给同步请求留出在 Loon 放弃脚本（约 20 秒）前返回的余量。
-// 预算用完后，剩下没查的节点保留原名（不查询、不写失败缓存），下次运行再接着查。
+// 预算用完后，剩下没查的节点保留原名（不查询、不写缓存），下次运行再接着查。
 // 不传默认 7000（Loon 同步场景安全值）；传 0 = 不限时（适合 Surge 或手动预览）。
 const budget = (() => {
   if (iar.budget === undefined || iar.budget === null || String(iar.budget).trim() === '') return 7000;
@@ -93,12 +92,6 @@ const budget = (() => {
   return Number.isFinite(n) && n > 0 ? n : 0;
 })();
 
-// dropfail：设为 1/true 时，把查询失败（节点连不上/超时）的节点直接丢弃；默认关闭=保留原名+序号。
-// 因时间预算没来得及查的节点不算失败，不会被丢弃。
-const dropfail = (() => {
-  if (iar.dropfail === undefined || iar.dropfail === null || String(iar.dropfail).trim() === '') return false;
-  return !/^(false|0|off|no)$/i.test(String(iar.dropfail).trim());
-})();
 let deadlineAt = Infinity;
 // 每次查询的实际超时必须受剩余预算约束，否则单个慢查询会把总时长拖过预算
 const effTimeout = () => Math.max(200, Math.min(timeout, deadlineAt - Date.now()));
@@ -275,7 +268,6 @@ async function operator(e) {
     let nextIdx = 0;
     let done = 0;
     let budgetSkipped = 0;
-    let dropped = 0;
     const processNode = async (pk) => {
       try {
         let keyover = [], Yserver = pk.server,luodi = "",inQcip = "",nxx = "",adflag = "",
@@ -303,20 +295,20 @@ async function operator(e) {
         }
 
         const outip = await OUTIA(pk);
-        let {country:outUsq, countryCode:outUs, city:outCity, query:outQuery, isp:outisp} = outip;//落地
+        let {country:outUsq, countryCode:outUs, city:outCity, query:outQuery, isp:outisp, regionName:outRegion} = outip;//落地
         if (yisp) {
             yuanisp = FGFS+outisp
         };
         debug && (pk.keyoutld = outip);
         delog("落地信息 " + JSON.stringify(outip))
 
-        luodi = (outUsq === "中国") ? outCity : (yw ? outUs : (COUNTRY_ZH[outUs] || outUsq));
+        luodi = (outUsq === "中国") ? (outCity || outRegion || "中国") : (yw ? outUs : (COUNTRY_ZH[outUs] || outUsq));
         let btip = outQuery !== inServer
 
         if (btip) {
           if (!isNoAli || v4) {
-            const spkey = await SPEC(inServer);//入口国内api查询
-            let {country:inSpCn,regionName:inSpSheng,city:inSpCity,isp:inSpIsp,ip:inSpIp} = spkey;//入口speedapi
+            const spkey = await SPEC(inServer);//入口归属地查询（国内外 IP 通用）
+            let {country:inSpCn,regionName:inSpSheng,city:inSpCity,isp:inSpIsp} = spkey;
 
             debug && (pk.keyinsp = spkey);
             isCN = inSpCn === "中国";
@@ -325,7 +317,7 @@ async function operator(e) {
             if (isCN){
                 debug && (pk.keyinsp = spkey)
                 delog("国内入口 " + JSON.stringify(spkey));
-                inQcip = inSpIp;
+                inQcip = inServer;
                 if(iisp && flag){
                     inSpIsp=inSpIsp.replace(/中国/g, "")
                     flag && (Oispflag = keycm.hasOwnProperty(inSpIsp) ? keycm[inSpIsp] : "🅲");
@@ -346,11 +338,11 @@ async function operator(e) {
           }    
 
           if (isNoAli || v6 || !isCN) {
-                const inip = await INIA(Yserver);//ipapi入口
+                const inip = await INIA(inServer);//入口归属地（复用 SPEC 缓存）
                 let {country: inUsq, city: inCity, query: inQuery, regionName: inIpSh} = inip;
                 debug && (pk.keyinipapi = inip);
-                delog("ipapi入口 " + JSON.stringify(inip));
-                inQcip = inQuery; //去重ip
+                delog("入口归属地 " + JSON.stringify(inip));
+                inQcip = inQuery || inServer; //去重ip
                 if (inUsq === "中国") {
                     // inCity === inUs ? (incity=inCity) 
                     (/[a-zA-Z]/.test(inCity)) && (inCity = inIpSh);
@@ -408,14 +400,11 @@ async function operator(e) {
         pk.name = overName;
         pk.qc = inQcip + outQuery;
       } catch (err) {
-        // 处理失败的节点：dropfail 开启时丢弃（不再输出原名+序号）；默认保留原名，避免被 removels 当无效节点静默删掉。
-        // 时间预算用尽导致的没查（budget/预算超时）不算失败，无论 dropfail 与否都保留原名，下次运行再查。
+        // 与原版一致：查询失败（超时或接口异常）的节点不写 qc，随后被 removels 移除。
+        // 时间预算用完 / cd<1 未命中缓存不算查询失败：保留原名和序号，下次运行再查。
         const skippedByBudget = Date.now() >= deadlineAt || /budget|cache miss/i.test(String((err && err.message) || err));
-        if (skippedByBudget) budgetSkipped++;
-        if (dropfail && !skippedByBudget) {
-          dropped++;
-          pk.qc = "drop:" + (pk.server || "") + ":" + (pk.port || "") + "#" + (pk.name || "");
-        } else {
+        if (skippedByBudget) {
+          budgetSkipped++;
           pk.qc = "keep:" + pk.name + "|" + (pk.server || "") + ":" + (pk.port || "");
         }
       }
@@ -432,11 +421,7 @@ async function operator(e) {
     await Promise.all(
       Array.from({ length: Math.max(1, Math.min(bs, e.length)) }, runWorker)
     );
-    if (dropped > 0) {
-      e = e.filter((pk) => !(pk.qc && String(pk.qc).indexOf("drop:") === 0));
-      klog(`dropfail 开启：已丢弃 ${dropped} 个查询失败的节点`);
-    }
-    if (budgetSkipped > 0) klog(`时间预算已到，跳过 ${budgetSkipped} 个需要联网查询的节点（保留原名、未写失败缓存）`);
+    if (budgetSkipped > 0) klog(`时间预算已到，跳过 ${budgetSkipped} 个需要联网查询的节点（保留原名、下次再查）`);
     // cs++;
     e = removels(e);
 //     rere = e.length < ein * 0.2 || false;
@@ -474,6 +459,7 @@ async function operator(e) {
 }
 
 function getflag(e) {
+  if (!e) return "";
   const t = e
     .toUpperCase()
     .split("")
@@ -485,100 +471,82 @@ function sleep(e) {
 }
 
 let apiRead = 0,apiw = 0;
-// 查询失败的节点也记一段短期失败缓存（2 小时），过期后会再重试：否则每次生成/同步都会对坏节点重查上百个请求，把 Loon 的脚本请求队列占满，后面的 Gist 上传会被拖到超时
-const FAIL_CACHE_TTL = 2 * 60 * 60 * 1000;
-// countryCode -> 标准中文名（取自 rename.js 的国家表，保持一致；用于修正 ip-api 偶发的英文/生僻译名，如 South Korea、德意志联邦共和国）
+// 旧版本遗留的失败缓存标记：当作缓存未命中重新查询，避免被当成正常落地数据
+const isLegacyFailedCache = (v) => !!(v && v.__cnameFailed);
+// countryCode -> 标准中文名（取自 rename.js 的国家表，保持一致；用于修正接口偶发的英文/生僻译名，如 South Korea、德意志联邦共和国）
 const COUNTRY_ZH = {"HK":"香港","US":"美国","TW":"台湾","JP":"日本","KR":"韩国","SG":"新加坡","IN":"印度","TH":"泰国","AE":"阿联酋","MY":"马来西亚","ID":"印度尼西亚","GB":"英国","DE":"德国","FR":"法国","CH":"瑞士","TR":"土耳其","AU":"澳大利亚","NZ":"新西兰","BY":"白俄罗斯","RU":"俄罗斯","AF":"阿富汗","AX":"奥兰群岛","AL":"阿尔巴尼亚","DZ":"阿尔及利亚","AD":"安道尔","AO":"安哥拉","AR":"阿根廷","AM":"亚美尼亚","AT":"奥地利","AZ":"阿塞拜疆","BH":"巴林","BD":"孟加拉","BB":"巴巴多斯","BE":"比利时","BZ":"伯利兹","BJ":"贝宁","BM":"百慕达","BT":"不丹","BO":"玻利维亚","BA":"波斯尼亚和黑塞哥维那","BW":"博茨瓦纳","BR":"巴西","VG":"英属维京群岛","BN":"文莱","BG":"保加利亚","BF":"布基纳法索","BI":"布隆迪","KH":"柬埔寨","CM":"喀麦隆","CA":"加拿大","CV":"佛得角","KY":"开曼群岛","CF":"中非共和国","TD":"乍得","CL":"智利","CO":"哥伦比亚","KM":"科摩罗","CD":"刚果(金)","CG":"刚果(布)","CR":"哥斯达黎加","CI":"科特迪瓦","HR":"克罗地亚","CU":"古巴","CW":"库拉索","CY":"塞浦路斯","CZ":"捷克","DK":"丹麦","DJ":"吉布提","DO":"多米尼加","EC":"厄瓜多尔","EG":"埃及","SV":"萨尔瓦多","GQ":"赤道几内亚","ER":"厄立特里亚","EE":"爱沙尼亚","SZ":"斯威士兰","ET":"埃塞俄比亚","FO":"法罗群岛","FJ":"斐济","FI":"芬兰","GA":"加蓬","GM":"冈比亚","GE":"格鲁吉亚","GH":"加纳","GI":"直布罗陀","GR":"希腊","GL":"格陵兰","GU":"关岛","GT":"危地马拉","PG":"巴布亚新几内亚","GN":"几内亚","GY":"圭亚那","HT":"海地","HN":"洪都拉斯","HU":"匈牙利","IS":"冰岛","IR":"伊朗","IQ":"伊拉克","IE":"爱尔兰","IM":"马恩岛","IL":"以色列","IT":"意大利","JM":"牙买加","JO":"约旦","KZ":"哈萨克斯坦","KE":"肯尼亚","KW":"科威特","KG":"吉尔吉斯斯坦","LA":"老挝","LV":"拉脱维亚","LB":"黎巴嫩","LS":"莱索托","LR":"利比里亚","LY":"利比亚","LI":"列支敦士登","LT":"立陶宛","LU":"卢森堡","MO":"澳门","MK":"北马其顿","MG":"马达加斯加","MW":"马拉维","MV":"马尔代夫","SO":"索马里","ML":"马里","MT":"马耳他","MH":"马绍尔群岛","MR":"毛里塔尼亚","MU":"毛里求斯","MX":"墨西哥","FM":"密克罗尼西亚","MD":"摩尔多瓦","MC":"摩纳哥","MN":"蒙古","ME":"黑山","MA":"摩洛哥","MZ":"莫桑比克","MM":"缅甸","NA":"纳米比亚","NP":"尼泊尔","NL":"荷兰","NI":"尼加拉瓜","NE":"尼日尔","NG":"尼日利亚","KP":"朝鲜","NO":"挪威","OM":"阿曼","PK":"巴基斯坦","PW":"帕劳","PS":"巴勒斯坦","PA":"巴拿马","PY":"巴拉圭","PE":"秘鲁","PH":"菲律宾","PL":"波兰","PT":"葡萄牙","PR":"波多黎各","QA":"卡塔尔","RE":"留尼汪","RO":"罗马尼亚","RW":"卢旺达","SM":"圣马力诺","KN":"圣基茨和尼维斯","LC":"圣卢西亚","VC":"圣文森特和格林纳丁斯","SA":"沙特阿拉伯","SN":"塞内加尔","RS":"塞尔维亚","SC":"塞舌尔","SL":"塞拉利昂","SK":"斯洛伐克","SI":"斯洛文尼亚","SB":"所罗门群岛","ZA":"南非","SS":"南苏丹","ES":"西班牙","LK":"斯里兰卡","SD":"苏丹","SR":"苏里南","SE":"瑞典","SY":"叙利亚","TJ":"塔吉克斯坦","TZ":"坦桑尼亚","TL":"东帝汶","TG":"多哥","TO":"汤加","TT":"特立尼达和多巴哥","TN":"突尼斯","TM":"土库曼斯坦","VI":"美属维京群岛","UG":"乌干达","UA":"乌克兰","UY":"乌拉圭","UZ":"乌兹别克斯坦","VU":"瓦努阿图","VA":"梵蒂冈","VE":"委内瑞拉","VN":"越南","EH":"西撒哈拉","YE":"也门","ZM":"赞比亚","ZW":"津巴布韦"};
-const isFailedCache = (v) => !!(v && v.__cnameFailed);
-const markFailedCache = (key, error) => {
-  try {
-    scriptResourceCache.set(key, { __cnameFailed: true, msg: String((error && error.message) || error || 'failed') }, FAIL_CACHE_TTL);
-  } catch (e) {}
-};
-// 预算耗尽不算真的失败：不写失败缓存，下次运行还能重试
-const cacheFailed = (key, error) => {
-  // 预算耗尽导致的失败不算真的失败，不写失败缓存，下次运行还能重试
-  if (Date.now() >= deadlineAt || /budget/i.test(String((error && error.message) || error))) return;
-  markFailedCache(key, error);
-};
+// 出口 IP 回显接口：均返回纯文本 IP，经节点访问，失败时按顺序切换下一个
+const ECHO_URLS = [
+  "http://api.ipify.org",
+  "https://api.ipify.org",
+  "https://ipinfo.io/ip"
+];
+
+// 归属地统一走国内接口：本地可直连、响应快，国内外 IP 都能查，并返回 countryCode
+function normalizeCountry(name, code) {
+  if (code === "CN") return "中国";
+  if (code && COUNTRY_ZH[code]) return COUNTRY_ZH[code];
+  return name || code || "";
+}
+function isIPv4Address(value) {
+  return typeof value === "string" && /^\d{1,3}(?:\.\d{1,3}){3}$/.test(value) &&
+    value.split(".").every((part) => Number(part) <= 255);
+}
+function isIPv6Address(value) {
+  return typeof value === "string" && /^[0-9a-fA-F:]+$/.test(value) && value.includes(":") && value.length <= 45;
+}
+function isIpAddress(value) {
+  return isIPv4Address(value) || isIPv6Address(value);
+}
+
 const outipApi = new Map();
 async function OUTIA(e) {
   const t = getid(e);
 
   if (outipApi.has(t)) return outipApi.get(t);
-  
+
   const cached = scriptResourceCache.get(t);
-  if (cached) {
-    if (isFailedCache(cached)) throw new Error(cached.msg || 'cached failure');
+  if (cached && !isLegacyFailedCache(cached)) {
     apiRead++;
     return cached;
   }
-        const url = `http://ip-api.com/json?lang=zh-CN&fields=status,message,country,countryCode,city,query,isp`;
-
-    // 备用通道：经节点访问 ipify 取出口 IP（不依赖 ip-api 经节点能通），再直连 ip-api 按 IP 查归属（返回字段与主通道一致）
-    const fallbackOut = async () => {
-      if (Date.now() >= deadlineAt) return null;
-      let fr;
-      try { fr = ProxyUtils.produce([e], target); } catch (err) { return null; }
-      const t1 = Math.max(200, Math.min(1500, effTimeout()));
-      let exitIp;
-      try {
-        const resp = await Promise.race([
-          $.http.get({ url: "http://api.ipify.org", node: fr, timeout: t1 }),
-          new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), t1 + 100))
-        ]);
-        exitIp = String((resp && resp.body) || "").trim();
-      } catch (err) { return null; }
-      if (!/^[0-9a-fA-F:.]{3,45}$/.test(exitIp)) return null;
-      if (Date.now() >= deadlineAt) return null;
-      const t2 = effTimeout();
-      try {
-        const resp2 = await Promise.race([
-          $.http.get({ url: `http://ip-api.com/json/${encodeURIComponent(exitIp)}?lang=zh-CN&fields=status,message,country,countryCode,city,query,isp`, timeout: t2 }),
-          new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), t2 + 100))
-        ]);
-        const data2 = JSON.parse(resp2.body);
-        if (data2 && data2.status === "success") return data2;
-      } catch (err) {}
-      return null;
-    };
 
     const getHttp = async (reTry) => {
       try {
         if (Date.now() >= deadlineAt) throw new Error("budget exhausted");
         let r = ProxyUtils.produce([e], target);
         const tmo = effTimeout();
+        const url = ECHO_URLS[(reTry - 1) % ECHO_URLS.length];
         const response = await Promise.race([
-          $.http.get({ url:url, node: r, "policy-descriptor": r, timeout: tmo }),
+          $.http.get({ url: url, node: r, "policy-descriptor": r, timeout: tmo }),
           new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), tmo))
         ]);
-        const data = JSON.parse(response.body);
-        if (data.status === "success") {
-          scriptResourceCache.set(t, data);
-          return data;
-        } else {
-            // 原来写的是 resdata.message，这个变量在本函数里不存在，接口返回失败时会抛 ReferenceError 而不是真实原因
-            throw new Error(data.message);
-        }
+        const exitIp = String((response && response.body) || "").trim();
+        if (!isIpAddress(exitIp)) throw new Error("出口 IP 无法识别");
+        // 只把“取出口 IP”这一步放在节点上；归属地走直连国内接口，避免节点限制/超时
+        const geo = await SPEC(exitIp);
+        const data = {
+          status: "success",
+          country: geo.country,
+          countryCode: geo.countryCode || "",
+          city: geo.city || "",
+          query: exitIp,
+          isp: geo.isp || "",
+          regionName: geo.regionName || ""
+        };
+        scriptResourceCache.set(t, data);
+        return data;
       } catch (error) {
         if (reTry < maxRE && Date.now() < deadlineAt) {
-            await sleep(getRandom()); 
-            delog(e.name+"-> [outipApi超时查询次数] "+reTry)
+            await sleep(getRandom());
+            delog(e.name + "-> [outipApi超时查询次数] " + reTry);
             return getHttp(reTry + 1);
         } else {
-            try {
-              const fb = await fallbackOut();
-              if (fb) {
-                scriptResourceCache.set(t, fb);
-                return fb;
-              }
-            } catch (err2) {}
-            cacheFailed(t, error);
             throw error;
         }
       }
     };
-  
+
     const resGet = new Promise((resolve, reject) => {
       if (cd < 1 && onen) return reject(new Error("cache miss"));
 
@@ -587,12 +555,12 @@ async function OUTIA(e) {
           apiw++;
           resolve(data);
         })
-        .catch(reject);  
+        .catch(reject);
     });
 
     outipApi.set(t, resGet);
     return resGet;
-  
+
 }
 
 const ali = new Map();
@@ -604,8 +572,7 @@ async function AliD(e) {
     if (ali.has(t)) return ali.get(t);
 
     const cached = scriptResourceCache.get(t);
-    if (cached) {
-      if (isFailedCache(cached)) throw new Error(cached.msg || 'cached failure');
+    if (cached && !isLegacyFailedCache(cached)) {
       return cached;
     }
 
@@ -632,7 +599,6 @@ async function AliD(e) {
           delog(e + " [->Ali超时查询次数] " + reTry);
           return getHttp(reTry + 1);
         } else {
-          cacheFailed(t, error);
           throw error;
         }
       }
@@ -654,6 +620,7 @@ async function AliD(e) {
 }
 
 const spapi = new Map();
+// 入口/落地共用的 IP 归属地查询（按 IP 缓存，支持国内外 IP）
 async function SPEC(e) {
   const n = getspcn(e);
 
@@ -661,12 +628,12 @@ async function SPEC(e) {
 
 
   const cached = scriptResourceCache.get(n);
-  if (cached) {
-    if (isFailedCache(cached)) throw new Error(cached.msg || 'cached failure');
+  if (cached && !isLegacyFailedCache(cached)) {
     return cached;
   }
-  
-    const url = `https://api-v${keyp}${keypr}.cn/ip?ip=${e}`;
+  if (!isIpAddress(e)) throw new Error("无效的 IP 地址");
+
+    const url = `https://api-v${keyp}${keypr}.cn/ip?ip=${encodeURIComponent(e)}`;
   const getHttp = async (reTry) => {
     try {
       if (Date.now() >= deadlineAt) throw new Error("budget exhausted");
@@ -677,14 +644,15 @@ async function SPEC(e) {
       ]);
       const resdata = JSON.parse(response.body);
       delog(resdata);
-      if (resdata.data) {
-        const { country: e, province: o, city: r, isp: i, ip: c } = resdata.data;
-        const a = { country: e, regionName: o, city: r, isp: i, ip: c };
+      if (resdata && resdata.data) {
+        const { country: rawCountry, province: o, city: r, isp: i, operator: op, countryCode: c } = resdata.data;
+        // ip 字段用查询时的完整 IP：接口返回的 ip 会把最后一段打码，不能拿来去重
+        const a = { country: normalizeCountry(rawCountry, c), countryCode: c || "", regionName: o || "", city: r || "", isp: i || op || "", ip: e };
         delog("写入");
         scriptResourceCache.set(n, a);
         return a;
       } else {
-        throw new Error(resdata.message);
+        throw new Error((resdata && (resdata.msg || resdata.message)) || "归属地查询失败");
       }
     } catch (error) {
       if (reTry < maxRE && Date.now() < deadlineAt) {
@@ -692,7 +660,6 @@ async function SPEC(e) {
         delog(e + "-> [SP超时查询次数] " + reTry);
         return getHttp(reTry + 1);
       } else {
-        cacheFailed(n, error);
         throw error;
       }
     }
@@ -710,57 +677,17 @@ async function SPEC(e) {
 }
 
 
-const inipApi = new Map();
+// 入口归属地直接复用 SPEC，不再单独依赖不可直连的 ip-api
 async function INIA(e) {
-   const t = getinid(e);
-   if (inipApi.has(t)) return inipApi.get(t);
-   
-   const cached = scriptResourceCache.get(t);
-   if (cached) {
-     if (isFailedCache(cached)) throw new Error(cached.msg || 'cached failure');
-     return cached;
-   }
-   
-      const url = `http://ip-api.com/json/${e}?lang=zh-CN&fields=status,message,country,city,query,regionName`;
-   const getHttp = async (reTry) => {
-       try {
-         if (Date.now() >= deadlineAt) throw new Error("budget exhausted");
-         delog(url)
-           const tmo = effTimeout();
-           const response = await Promise.race([
-             $.http.get({ url:url, timeout: tmo }),
-             new Promise((_, reject) => setTimeout(() => reject(new Error("message")), tmo))
-           ]);
-           const data = JSON.parse(response.body);
-           if (data.status === "success") {
-             scriptResourceCache.set(t, data);
-             return data;
-           } else {
-             // 同 OUTIA：原来写的是 resdata.message，本函数里不存在，会抛 ReferenceError
-             throw new Error(data.message);
-           }
-         } catch (error) {
-           if (reTry < maxRE && Date.now() < deadlineAt) {
-             await sleep(getRandom());
-             delog(e+"-> [inipApi超时查询次数] "+reTry)
-             return getHttp(reTry + 1);
-           } else {
-             cacheFailed(t, error);
-             throw error;
-           }
-         }
-       };
-       const resGet = new Promise((resolve, reject) => {
-         if (cd < 1 && onen) return reject(new Error("cache miss"));
-         
-         getHttp(1)
-           .then((data) => {
-             resolve(data);
-           })
-           .catch(reject);  
-       });
-    inipApi.set(t, resGet);
-    return resGet; 
+  const geo = await SPEC(e);
+  return {
+    country: geo.country,
+    countryCode: geo.countryCode || "",
+    city: geo.city || "",
+    query: geo.ip || e,
+    regionName: geo.regionName || "",
+    isp: geo.isp || ""
+  };
 }
 
 
@@ -856,4 +783,4 @@ function zhTime(e) {
   }
 }
 
-var MD5=function(e){var t=M(V(Y(X(e),8*e.length)));return t.toLowerCase()};function M(e){for(var t,n="0123456789ABCDEF",s="",o=0;o<e.length;o++)t=e.charCodeAt(o),s+=n.charAt(t>>>4&15)+n.charAt(15&t);return s}function X(e){for(var t=Array(e.length>>2),n=0;n<t.length;n++)t[n]=0;for(n=0;n<8*e.length;n+=8)t[n>>5]|=(255&e.charCodeAt(n/8))<<n%32;return t}function V(e){for(var t="",n=0;n<32*e.length;n+=8)t+=String.fromCharCode(e[n>>5]>>>n%32&255);return t}function Y(e,t){e[t>>5]|=128<<t%32,e[14+(t+64>>>9<<4)]=t;for(var n=1732584193,s=-271733879,o=-1732584194,r=271733878,i=0;i<e.length;i+=16){var c=n,a=s,u=o,m=r;s=md5_ii(s=md5_ii(s=md5_ii(s=md5_ii(s=md5_hh(s=md5_hh(s=md5_hh(s=md5_hh(s=md5_gg(s=md5_gg(s=md5_gg(s=md5_gg(s=md5_ff(s=md5_ff(s=md5_ff(s=md5_ff(s,o=md5_ff(o,r=md5_ff(r,n=md5_ff(n,s,o,r,e[i+0],7,-680876936),s,o,e[i+1],12,-389564586),n,s,e[i+2],17,606105819),r,n,e[i+3],22,-1044525330),o=md5_ff(o,r=md5_ff(r,n=md5_ff(n,s,o,r,e[i+4],7,-176418897),s,o,e[i+5],12,1200080426),n,s,e[i+6],17,-1473231341),r,n,e[i+7],22,-45705983),o=md5_ff(o,r=md5_ff(r,n=md5_ff(n,s,o,r,e[i+8],7,1770035416),s,o,e[i+9],12,-1958414417),n,s,e[i+10],17,-42063),r,n,e[i+11],22,-1990404162),o=md5_ff(o,r=md5_ff(r,n=md5_ff(n,s,o,r,e[i+12],7,1804603682),s,o,e[i+13],12,-40341101),n,s,e[i+14],17,-1502002290),r,n,e[i+15],22,1236535329),o=md5_gg(o,r=md5_gg(r,n=md5_gg(n,s,o,r,e[i+1],5,-165796510),s,o,e[i+6],9,-1069501632),n,s,e[i+11],14,643717713),r,n,e[i+0],20,-373897302),o=md5_gg(o,r=md5_gg(r,n=md5_gg(n,s,o,r,e[i+5],5,-701558691),s,o,e[i+10],9,38016083),n,s,e[i+15],14,-660478335),r,n,e[i+4],20,-405537848),o=md5_gg(o,r=md5_gg(r,n=md5_gg(n,s,o,r,e[i+9],5,568446438),s,o,e[i+14],9,-1019803690),n,s,e[i+3],14,-187363961),r,n,e[i+8],20,1163531501),o=md5_gg(o,r=md5_gg(r,n=md5_gg(n,s,o,r,e[i+13],5,-1444681467),s,o,e[i+2],9,-51403784),n,s,e[i+7],14,1735328473),r,n,e[i+12],20,-1926607734),o=md5_hh(o,r=md5_hh(r,n=md5_hh(n,s,o,r,e[i+5],4,-378558),s,o,e[i+8],11,-2022574463),n,s,e[i+11],16,1839030562),r,n,e[i+14],23,-35309556),o=md5_hh(o,r=md5_hh(r,n=md5_hh(n,s,o,r,e[i+1],4,-1530992060),s,o,e[i+4],11,1272893353),n,s,e[i+7],16,-155497632),r,n,e[i+10],23,-1094730640),o=md5_hh(o,r=md5_hh(r,n=md5_hh(n,s,o,r,e[i+13],4,681279174),s,o,e[i+0],11,-358537222),n,s,e[i+3],16,-722521979),r,n,e[i+6],23,76029189),o=md5_hh(o,r=md5_hh(r,n=md5_hh(n,s,o,r,e[i+9],4,-640364487),s,o,e[i+12],11,-421815835),n,s,e[i+15],16,530742520),r,n,e[i+2],23,-995338651),o=md5_ii(o,r=md5_ii(r,n=md5_ii(n,s,o,r,e[i+0],6,-198630844),s,o,e[i+7],10,1126891415),n,s,e[i+14],15,-1416354905),r,n,e[i+5],21,-57434055),o=md5_ii(o,r=md5_ii(r,n=md5_ii(n,s,o,r,e[i+12],6,1700485571),s,o,e[i+3],10,-1894986606),n,s,e[i+10],15,-1051523),r,n,e[i+1],21,-2054922799),o=md5_ii(o,r=md5_ii(r,n=md5_ii(n,s,o,r,e[i+8],6,1873313359),s,o,e[i+15],10,-30611744),n,s,e[i+6],15,-1560198380),r,n,e[i+13],21,1309151649),o=md5_ii(o,r=md5_ii(r,n=md5_ii(n,s,o,r,e[i+4],6,-145523070),s,o,e[i+11],10,-1120210379),n,s,e[i+2],15,718787259),r,n,e[i+9],21,-343485551),n=safe_add(n,c),s=safe_add(s,a),o=safe_add(o,u),r=safe_add(r,m)}return Array(n,s,o,r)}function md5_cmn(e,t,n,s,o,r){return safe_add(bit_rol(safe_add(safe_add(t,e),safe_add(s,r)),o),n)}function md5_ff(e,t,n,s,o,r,i){return md5_cmn(t&n|~t&s,e,t,o,r,i)}function md5_gg(e,t,n,s,o,r,i){return md5_cmn(t&s|n&~s,e,t,o,r,i)}function md5_hh(e,t,n,s,o,r,i){return md5_cmn(t^n^s,e,t,o,r,i)}function md5_ii(e,t,n,s,o,r,i){return md5_cmn(n^(t|~s),e,t,o,r,i)}function safe_add(e,t){var n=(65535&e)+(65535&t);return(e>>16)+(t>>16)+(n>>16)<<16|65535&n}function bit_rol(e,t){return e<<t|e>>>32-t}function getid(e){let t="ld";return MD5(`${t}-${e.server}-${e.port}`)}function getinid(e){let t="ia";return MD5(`${t}-${e}`)}function getaliid(e){let t="al";return MD5(`${t}-${e}`)}function getspcn(e){let t="sc";return MD5(`${t}-${e}`)}
+var MD5=function(e){var t=M(V(Y(X(e),8*e.length)));return t.toLowerCase()};function M(e){for(var t,n="0123456789ABCDEF",s="",o=0;o<e.length;o++)t=e.charCodeAt(o),s+=n.charAt(t>>>4&15)+n.charAt(15&t);return s}function X(e){for(var t=Array(e.length>>2),n=0;n<t.length;n++)t[n]=0;for(n=0;n<8*e.length;n+=8)t[n>>5]|=(255&e.charCodeAt(n/8))<<n%32;return t}function V(e){for(var t="",n=0;n<32*e.length;n+=8)t+=String.fromCharCode(e[n>>5]>>>n%32&255);return t}function Y(e,t){e[t>>5]|=128<<t%32,e[14+(t+64>>>9<<4)]=t;for(var n=1732584193,s=-271733879,o=-1732584194,r=271733878,i=0;i<e.length;i+=16){var c=n,a=s,u=o,m=r;s=md5_ii(s=md5_ii(s=md5_ii(s=md5_ii(s=md5_hh(s=md5_hh(s=md5_hh(s=md5_hh(s=md5_gg(s=md5_gg(s=md5_gg(s=md5_gg(s=md5_ff(s=md5_ff(s=md5_ff(s=md5_ff(s,o=md5_ff(o,r=md5_ff(r,n=md5_ff(n,s,o,r,e[i+0],7,-680876936),s,o,e[i+1],12,-389564586),n,s,e[i+2],17,606105819),r,n,e[i+3],22,-1044525330),o=md5_ff(o,r=md5_ff(r,n=md5_ff(n,s,o,r,e[i+4],7,-176418897),s,o,e[i+5],12,1200080426),n,s,e[i+6],17,-1473231341),r,n,e[i+7],22,-45705983),o=md5_ff(o,r=md5_ff(r,n=md5_ff(n,s,o,r,e[i+8],7,1770035416),s,o,e[i+9],12,-1958414417),n,s,e[i+10],17,-42063),r,n,e[i+11],22,-1990404162),o=md5_ff(o,r=md5_ff(r,n=md5_ff(n,s,o,r,e[i+12],7,1804603682),s,o,e[i+13],12,-40341101),n,s,e[i+14],17,-1502002290),r,n,e[i+15],22,1236535329),o=md5_gg(o,r=md5_gg(r,n=md5_gg(n,s,o,r,e[i+1],5,-165796510),s,o,e[i+6],9,-1069501632),n,s,e[i+11],14,643717713),r,n,e[i+0],20,-373897302),o=md5_gg(o,r=md5_gg(r,n=md5_gg(n,s,o,r,e[i+5],5,-701558691),s,o,e[i+10],9,38016083),n,s,e[i+15],14,-660478335),r,n,e[i+4],20,-405537848),o=md5_gg(o,r=md5_gg(r,n=md5_gg(n,s,o,r,e[i+9],5,568446438),s,o,e[i+14],9,-1019803690),n,s,e[i+3],14,-187363961),r,n,e[i+8],20,1163531501),o=md5_gg(o,r=md5_gg(r,n=md5_gg(n,s,o,r,e[i+13],5,-1444681467),s,o,e[i+2],9,-51403784),n,s,e[i+7],14,1735328473),r,n,e[i+12],20,-1926607734),o=md5_hh(o,r=md5_hh(r,n=md5_hh(n,s,o,r,e[i+5],4,-378558),s,o,e[i+8],11,-2022574463),n,s,e[i+11],16,1839030562),r,n,e[i+14],23,-35309556),o=md5_hh(o,r=md5_hh(r,n=md5_hh(n,s,o,r,e[i+1],4,-1530992060),s,o,e[i+4],11,1272893353),n,s,e[i+7],16,-155497632),r,n,e[i+10],23,-1094730640),o=md5_hh(o,r=md5_hh(r,n=md5_hh(n,s,o,r,e[i+13],4,681279174),s,o,e[i+0],11,-358537222),n,s,e[i+3],16,-722521979),r,n,e[i+6],23,76029189),o=md5_hh(o,r=md5_hh(r,n=md5_hh(n,s,o,r,e[i+9],4,-640364487),s,o,e[i+12],11,-421815835),n,s,e[i+15],16,530742520),r,n,e[i+2],23,-995338651),o=md5_ii(o,r=md5_ii(r,n=md5_ii(n,s,o,r,e[i+0],6,-198630844),s,o,e[i+7],10,1126891415),n,s,e[i+14],15,-1416354905),r,n,e[i+5],21,-57434055),o=md5_ii(o,r=md5_ii(r,n=md5_ii(n,s,o,r,e[i+12],6,1700485571),s,o,e[i+3],10,-1894986606),n,s,e[i+10],15,-1051523),r,n,e[i+1],21,-2054922799),o=md5_ii(o,r=md5_ii(r,n=md5_ii(n,s,o,r,e[i+8],6,1873313359),s,o,e[i+15],10,-30611744),n,s,e[i+6],15,-1560198380),r,n,e[i+13],21,1309151649),o=md5_ii(o,r=md5_ii(r,n=md5_ii(n,s,o,r,e[i+4],6,-145523070),s,o,e[i+11],10,-1120210379),n,s,e[i+2],15,718787259),r,n,e[i+9],21,-343485551),n=safe_add(n,c),s=safe_add(s,a),o=safe_add(o,u),r=safe_add(r,m)}return Array(n,s,o,r)}function md5_cmn(e,t,n,s,o,r){return safe_add(bit_rol(safe_add(safe_add(t,e),safe_add(s,r)),o),n)}function md5_ff(e,t,n,s,o,r,i){return md5_cmn(t&n|~t&s,e,t,o,r,i)}function md5_gg(e,t,n,s,o,r,i){return md5_cmn(t&s|n&~s,e,t,o,r,i)}function md5_hh(e,t,n,s,o,r,i){return md5_cmn(t^n^s,e,t,o,r,i)}function md5_ii(e,t,n,s,o,r,i){return md5_cmn(n^(t|~s),e,t,o,r,i)}function safe_add(e,t){var n=(65535&e)+(65535&t);return(e>>16)+(t>>16)+(n>>16)<<16|65535&n}function bit_rol(e,t){return e<<t|e>>>32-t}function getid(e){let t="ld";return MD5(`${t}-${e.server}-${e.port}`)}function getaliid(e){let t="al";return MD5(`${t}-${e}`)}function getspcn(e){let t="ge";return MD5(`${t}-${e}`)}
