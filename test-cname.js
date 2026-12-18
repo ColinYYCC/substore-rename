@@ -206,6 +206,13 @@ async function main() {
     const r = await runWith({ budget: '100', timeout: '2000' }, nodes(['香港 01']), { httpGet: slow });
     eq('预算没来得及查的节点保留原名', r.names, ['香港 01 01']);
   }
+  {
+    // dropfail 开启时，预算跳过未查询的节点也不保留（不写入输出/Gist）
+    const slow = () => new Promise(() => {});
+    const r = await runWith({ budget: '100', timeout: '2000', dropfail: '1' }, nodes(['香港 01']), { httpGet: slow });
+    eq('dropfail 开启时预算跳过节点被丢弃', r.names, []);
+    eq('dropfail 开启时不写缓存', r.cache.size, 0);
+  }
 
   console.log('\n=== 7. 归属地接口可达性：不再依赖 ip-api.com ===');
   {

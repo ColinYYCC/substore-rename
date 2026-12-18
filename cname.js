@@ -51,6 +51,7 @@
 [timeout=]  每次接口请求的超时上限，默认2000ms；
 [re=]       查询失败后的重试次数，默认2；同步场景建议设0（不重试，避免被慢节点拖到超时）；
 [budget=]   总耗时预算（毫秒），默认 7000；用完后剩余节点保留原名、不查也不写缓存，下次再查；传 0 = 不限时；
+[dropfail]  设为 1/true 时，预算跳过未查询的节点也丢弃（不写入输出/Gist，下次同步会重新查）；默认关闭保留原名；查询失败的节点始终移除；
 [cd=]       设成小于1时，有缓存就直接读缓存、不再请求接口；默认460；
 
 # 其他参数
@@ -90,6 +91,11 @@ const budget = (() => {
   if (iar.budget === undefined || iar.budget === null || String(iar.budget).trim() === '') return 7000;
   const n = Number(iar.budget);
   return Number.isFinite(n) && n > 0 ? n : 0;
+})();
+// dropfail：开启时预算跳过未查询的节点也不保留（不写入输出/Gist）；注意它们没有写缓存，下次同步仍会重新查
+const dropfail = (() => {
+  if (iar.dropfail === undefined || iar.dropfail === null || String(iar.dropfail).trim() === '') return false;
+  return !/^(false|0|off|no)$/i.test(String(iar.dropfail).trim());
 })();
 
 let deadlineAt = Infinity;
@@ -268,6 +274,7 @@ async function operator(e) {
     let nextIdx = 0;
     let done = 0;
     let budgetSkipped = 0;
+    let budgetDropped = 0;
     const processNode = async (pk) => {
       try {
         let keyover = [], Yserver = pk.server,luodi = "",inQcip = "",nxx = "",adflag = "",
@@ -405,7 +412,11 @@ async function operator(e) {
         const skippedByBudget = Date.now() >= deadlineAt || /budget|cache miss/i.test(String((err && err.message) || err));
         if (skippedByBudget) {
           budgetSkipped++;
-          pk.qc = "keep:" + pk.name + "|" + (pk.server || "") + ":" + (pk.port || "");
+          if (dropfail) {
+            budgetDropped++;
+          } else {
+            pk.qc = "keep:" + pk.name + "|" + (pk.server || "") + ":" + (pk.port || "");
+          }
         }
       }
     };
@@ -421,7 +432,10 @@ async function operator(e) {
     await Promise.all(
       Array.from({ length: Math.max(1, Math.min(bs, e.length)) }, runWorker)
     );
-    if (budgetSkipped > 0) klog(`时间预算已到，跳过 ${budgetSkipped} 个需要联网查询的节点（保留原名、下次再查）`);
+    if (budgetSkipped > 0) {
+      if (dropfail) klog(`时间预算已到，跳过 ${budgetSkipped} 个未查询节点：dropfail 开启，已丢弃其中 ${budgetDropped} 个（不写入输出/Gist，下次同步再查）`);
+      else klog(`时间预算已到，跳过 ${budgetSkipped} 个需要联网查询的节点（保留原名、下次再查）`);
+    }
     // cs++;
     e = removels(e);
 //     rere = e.length < ein * 0.2 || false;
