@@ -1,7 +1,7 @@
 /*
 V2 试用版（基于 NodeRename.js 修改，原文件未动）：
 1. 滚动补位：最多 bs 个节点同时处理，完成一个立刻补下一个，不再整批等待；去掉批与批之间的随机等待。
-2. 收敛重试：单次查询默认超时 1200ms，可用 timeout 参数自行调整（传多少用多少）；失败不重试；去掉失败节点整批重跑的轮次。
+2. 收敛重试：单次查询默认超时 1000ms，可用 timeout 参数自行调整（传多少用多少）；失败不重试；去掉失败节点整批重跑的轮次。
 3. 接口替换：入口/落地查询从只能走 HTTP 的 ip-api.com 换成 HTTPS 的 ipwho.is（支持中文 zh-CN，能查任意 IP 和自己），HTTPS 经节点访问不易被拦；国内入口运营商查询仍用原来的 api-v3.speedtest.cn。
 注意：此脚本仅支持Surge和Loon
 符号：🅳电信 🅻联通 🆈移动 🅶广电 🅲公司 🆉直连 🆇境外 🎮游戏
@@ -54,9 +54,9 @@ V2 试用版（基于 NodeRename.js 修改，原文件未动）：
 [min=]      节点缓存有效期，单位分钟，时间参数只能二选一，Loon用户不需填写要此参数，请进入Sub-Store插件的配置界面自定义缓存有效期；
 
 # 超时参数
-[timeout=]  单次接口请求超时，默认 1200ms，可用参数自行调整（传多少用多少），失败不重试；
+[timeout=]  单次接口请求超时，默认 1000ms，可用参数自行调整（传多少用多少），失败不重试；
 [cd=]       缓存命中过半时的未命中节点处理方式：默认 0 = 只读缓存，未命中的节点直接丢弃不查询；
-            设为 >= 1 时（如 460），未命中的节点会继续查询，单次超时用该值（毫秒，仍受 1200ms 上限约束）；
+            设为 >= 1 时（如 460），未命中的节点会继续查询，单次超时用该值（毫秒）；
 
 # 其他参数
 [debug]     调试日志，普通用户不建议使用。
@@ -164,13 +164,13 @@ const SUB_STORE_SCHEMA = {
     timeout: {
       datatype: "number",
       description:
-        "单次接口请求超时，默认 1200ms，可用参数自行调整（传多少用多少），失败不重试",
-      defaultValue: 1200,
+        "单次接口请求超时，默认 1000ms，可用参数自行调整（传多少用多少），失败不重试",
+      defaultValue: 1000,
     },
     cd: {
       datatype: "number",
       description:
-        "缓存命中过半时未命中节点的处理：默认 0 只读缓存、未命中直接丢弃；设为 >= 1（如 460）则继续查询，单次超时用该值（仍受 1200ms 上限约束）",
+        "缓存命中过半时未命中节点的处理：默认 0 只读缓存、未命中直接丢弃；设为 >= 1（如 460）则继续查询，单次超时用该值",
       defaultValue: 0,
     },
     bs: {
@@ -201,7 +201,7 @@ let FGF = iar.fgf == undefined ? " " : decodeURI(iar.fgf),FGFS = FGF,debug = iar
 const { yw, bl, iisp, xy,  yisp, yun, city, flag, inflag, game, yuan, sheng, offtz, snone: numone} = iar;
 const h = iar.h ? decodeURI(iar.h) : "",min = iar.min ? decodeURI(iar.min) : "",firstN = iar.name ? decodeURI(iar.name) : "";
 const XHFGF = iar.sn == undefined ? " " : decodeURI(iar.sn),{ isLoon: isLoon, isSurge: isSurge } = $substore.env, dns = iar.dnsjx,target = isLoon ? "Loon" : isSurge ? "Surge" : undefined,keypr= "peedtest";
-let cd = iar.cd ? iar.cd : 0, timeout = iar.timeout ? iar.timeout : 1200, writet = "", innum = 1728e5, loontrue = false, onen = false, Sue = false, rawtime = 1500;
+let cd = iar.cd ? iar.cd : 0, timeout = iar.timeout ? iar.timeout : 1000, writet = "", innum = 1728e5, loontrue = false, onen = false, Sue = false, rawtime = 1500;
 const keyp = "3.s",EXPIRATION_KEY = "#sub-store-csr-expiration-time";
 if (min !== "") {
   Sue = true;
