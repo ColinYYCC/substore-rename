@@ -8,7 +8,8 @@ V2 试用版（基于 NodeRename.js 修改，原文件未动）：
 接口：入口/落地归属地查询[ipwho.is]，国内入口运营商查询[api-v3.speedtest.cn]，域名解析[223.5.5.5/223.6.6.6]
 功能：根据接口返回的真实结果，重新对节点命名。添加入口城市、落地国家或地区、国内运营商信息，并对这些数据做持久化缓存（48小时有效期），减少API请求次数，提高运行效率。
 异常：如遇问题，Loon可以进入[配置]→[持久化缓存]→[删除指定数据]→输入Key[sub-store-cached-script-resource][sub-store-nodes][sub-store-proxies]并删除缓存。Surge需要进入[脚本编辑器]→左下角[设置]→[$persistentStore]→[sub-store-cached-script-resource][sub-store-nodes][sub-store-proxies]删除缓存数据。
-作者：@Key @奶茶姐 @小一 @可莉🅥
+原作者：@Key @奶茶姐 @小一 @可莉🅥
+V2 修改：ColinYYCC
 用法：Sub-Store脚本操作里添加，缓存默认48小时。
 日期：2026-12-30
 示例：https://raw.githubusercontent.com/ColinYYCC/Network-Tool/main/Resource/Scrpit/Sub-Store/NodeRenameV2.js#bs=10&timeout=2000&cd=2000&iisp&flag&city&fgf=→&name=[方括号内填写你的机场名称]
@@ -65,7 +66,7 @@ const SUB_STORE_SCHEMA = {
   title: "节点处理器",
   description: "根据接口返回的真实结果，重新对节点命名/去重。 如：入口/落地详细地区信息",
   scope: ["Surge", "Loon"],
-  author: "@Key @奶茶姐 @小一 @可莉",
+  author: "@Key @奶茶姐 @小一 @可莉, ColinYYCC",
   updateTime: "2023-11-11 18:26:00",
   version: "1.2.2",
   params: {
