@@ -1,10 +1,11 @@
-// 处理单个节点：各查询环节独立容错，任何接口失败都只影响名称细化，绝不抛出丢弃节点。
+// 处理单个节点：返回 true=成功命名，false=保留原名。入口查询失败只影响前缀，不影响返回值。
 async function processNode(pk, context) {
   const { doLanding, recordLanding, state } = context;
   const originalName = pk && typeof pk.name === "string" ? pk.name : "";
   delete pk.qc;
 
   try {
+    // outips=落地IP, outu=落地国家码, luodi=落地地名, yuanisp=落地运营商后缀
     let outips = "", outu = "", luodi = "", yuanisp = "", landingOk = false;
     if (doLanding) {
       try {
@@ -20,7 +21,7 @@ async function processNode(pk, context) {
       }
     }
 
-    // 非 xy 模式且未查到落地：保留原名、不写 qc（不参与去重，绝不丢节点）。
+    // 非 xy 查不到落地：返回 false 交给外层剔除（仅护栏触发时外层会保留原名）。
     if (doLanding && !landingOk && !xy) {
       pk.name = originalName;
       return false;
@@ -28,7 +29,8 @@ async function processNode(pk, context) {
 
     const inServer = await resolveHost(state, pk.server);
     const inServerKey = canonicalIpOrLower(inServer);
-    let inQcip = inServerKey;
+    let inQcip = inServerKey; // 去重键用的入口标识，查到入口详情后更新为接口返回 IP
+    // Oisp=运营商文字, Oispflag=入口图标, Osh=省, Oct=市, zhi=直连/境外/国家, iflag=入口旗
     let Oisp = "", Oispflag = "", Osh = "", Oct = "", zhi = "", iflag = "";
     let isCN = false;
 
@@ -43,6 +45,7 @@ async function processNode(pk, context) {
       }
     };
 
+    // 填 ipwho.is 入口信息：大陆填省市运营商，非大陆区分直连 / yuan 国家名 / 统一"境外"。
     const applyIpWhoEntry = (inip) => {
       const inCountry = inip.country || "";
       let inCity = inip.city || "";
@@ -62,11 +65,9 @@ async function processNode(pk, context) {
           const ispText = inip.isp;
           const cleanIsp = ispText.replace(/中国/g, "");
           if (flag) {
-            if (!Oispflag || Oispflag === "🅲") {
-              const icon = Object.prototype.hasOwnProperty.call(ISP_ICONS, cleanIsp) ? ISP_ICONS[cleanIsp] : "";
-              Oispflag = icon || Oispflag || "🅲";
-            }
-          } else if (!Oisp || Oisp === "企业") {
+            const icon = Object.prototype.hasOwnProperty.call(ISP_ICONS, cleanIsp) ? ISP_ICONS[cleanIsp] : "";
+            Oispflag = icon || "🅲";
+          } else {
             Oisp = /电信|联通|移动|广电/.test(ispText) ? cleanIsp : "企业";
           }
         }
@@ -82,16 +83,17 @@ async function processNode(pk, context) {
       }
     };
 
+    // 入口 IP 等于落地 IP 即直连，直连不再查 SPEC/ipwho.is。
     const btip = doLanding ? outips !== inServerKey : true;
     const isDirect = doLanding && !btip && !xy;
 
     if (isDirect) {
-      // 入口 IP 与落地 IP 相同即直连，无需再查 SPEC/INIA
       if (flag) Oispflag = "🆉";
       if (sheng || city || iisp) zhi = "直连";
       if (inflag) iflag = getflag(outu);
     } else if (xy || iisp || city || sheng || inflag || yuan) {
       if (isValidIPv4(inServer)) {
+        // IPv4 先查 speedtest，非 CN 再用 ipwho.is；两者失败都只记 debug 不删节点。
         let spec = null;
         try { spec = await querySpec(state, inServer); } catch (error) { delog("SPEC未成功: " + (error && error.message)); }
         isCN = Boolean(spec && spec.countryCode === "CN");
@@ -110,7 +112,6 @@ async function processNode(pk, context) {
           try { applyIpWhoEntry(await queryEntry(state, inServer)); } catch (error) { delog("INIA未成功: " + (error && error.message)); }
         }
       } else {
-        // IPv6 或域名（DNS 未解出 IPv4）直接走 ipwho.is 查入口归属
         try { applyIpWhoEntry(await queryEntry(state, inServer)); } catch (error) { delog("入口查询未成功: " + (error && error.message)); }
       }
     }
@@ -127,6 +128,7 @@ async function processNode(pk, context) {
       if (rate !== null && Number.isFinite(rate) && rate > 0 && rate !== 1) nxx = XHFGF + rate + "X";
     }
 
+    // 拼接顺序：入口图标/省/市/运营商/前缀 → fgf → 落地旗/地名/游戏/倍率/落地ISP；xy 末尾再接原名。
     const entryEnabled = Boolean(iisp || city || sheng || xy || inflag);
     if (!entryEnabled) Oispflag = "";
     const joinSeparator = entryEnabled ? FGF : "";
@@ -139,7 +141,7 @@ async function processNode(pk, context) {
     if (dns && (isValidIPv4(inServer) || isValidIPv6(inServer))) pk.server = inServer;
     pk.name = inflag && iflag ? iflag + overName : overName;
     if (landingOk) {
-      pk.qc = JSON.stringify([inQcip || inServerKey, outips]);
+      pk.qc = JSON.stringify([inQcip || inServerKey, outips]); // 临时去重键，返回前由外层删除
       recordLanding(outips);
     }
     return true;

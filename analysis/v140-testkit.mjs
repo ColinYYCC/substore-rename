@@ -50,13 +50,17 @@ export function createOfficialCache(prefill = {}, faults = {}, onWriteExternal =
 export function createEnv({ args = {}, env = { isLoon: true, isSurge: false }, faults = {}, prefillCache = {}, omitCache = false } = {}) {
   const persistent = new Map(Object.entries(faults.persistentInit || {}));
   const cacheStore = createOfficialCache(prefillCache, faults);
-  const calls = { landing: 0, ali: 0, spec: 0, inia: 0 };
+  const calls = { landing: 0, cf: 0, ali: 0, spec: 0, inia: 0 };
   const seenOptions = [];
   let active = 0, maxActive = 0;
   const tokenMap = new Map();
   const notify = [], errors = [], logs = [];
   const httpTimeoutValues = [];
 
+  function infoForCfExitFail(opts, tMap, fObj) {
+    const ent = tMap.get(opts.node);
+    return Boolean((ent && ent.cfFail) || (fObj.cfFailAll));
+  }
   const httpGet = async (options) => {
     httpTimeoutValues.push(options.timeout);
     active++; maxActive = Math.max(maxActive, active);
@@ -70,12 +74,22 @@ export function createEnv({ args = {}, env = { isLoon: true, isSurge: false }, f
         const dyn = (faults.dynamicLanding && srv) ? faults.dynamicLanding[srv] : null;
         const info = dyn || rawInfo;
         if (info.landingDelayMs !== undefined) delay = info.landingDelayMs;
+        if (info.landing429) { calls.landing++; return { statusCode: 429, headers: { "x-ttl": "60", "x-rl": "0" }, body: JSON.stringify({ status: "fail", message: "rate limit" }) }; }
+        if (info.landingRateMsg) { calls.landing++; return { statusCode: 200, headers: {}, body: JSON.stringify({ status: "fail", message: info.landingRateMsg }) }; }
         if (info.exitFail || delay > (options.timeout || 8000)) {
           await new Promise((r) => setTimeout(r, options.timeout || 50));
           calls[kind]++;
           throw new Error("Request timeout");
         }
         payload = info.landing;
+      } else if (u === "https://www.cloudflare.com/cdn-cgi/trace") {
+        kind = "cf";
+        if (infoForCfExitFail(options, tokenMap, faults)) { calls.cf++; throw new Error("Request timeout"); }
+        calls.cf++;
+        const cfEnt = tokenMap.get(options.node) || {};
+        const loc = cfEnt.cfLoc || "JP";
+        const ip = cfEnt.cfIp || "198.51.100.23";
+        return { statusCode: 200, headers: { "content-type": "text/plain" }, body: "fl=x\nip=" + ip + "\nloc=" + loc + "\ncolo=NRT\n" };
       } else if (/^https:\/\/223\./.test(u)) {
         kind = "ali";
         if (faults.dnsFail) { calls[kind]++; throw new Error("timeout-AliD"); }

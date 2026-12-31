@@ -15,7 +15,7 @@ const md5 = (s) => crypto.createHash("md5").update(s, "utf8").digest("hex");
   check(e.mainApi.isValidIPv6("2001:db8::1") === net.isIPv6("2001:db8::1") && !e.mainApi.isValidIPv6("fe80::1%") && e.mainApi.isValidIPv6("fe80::1%eth0"), "IPv6 与 net.isIPv6 一致且空 zone 拒绝");
 }
 
-// 2. 落地大面积失败不丢节点（15 个失败保留原名，5 个成功落地命名）
+// 2. 查不到落地剔除（成功率 25% > 15% 护栏 → 15 个失败剔除，5 个成功命名保留）
 {
   const e = createEnv();
   const nodes = [];
@@ -24,9 +24,36 @@ const md5 = (s) => crypto.createHash("md5").update(s, "utf8").digest("hex");
   }
   const out = await e.run(nodes, { bs: 5, timeout: 50, offtz: true });
   const names = out.map((n) => n.name);
-  check(out.length === 20, "15 个落地失败节点全部保留原名 + 5 个成功 = 20 个输出", JSON.stringify(names));
-  check(names.filter((n) => n.startsWith("原名")).length === 15, "15 个保留原名节点不互相去重丢失");
+  check(out.length === 5, "15 个落地失败节点被剔除，输出恰好 5 个成功命名节点", JSON.stringify(names));
+  check(names.filter((n) => n.startsWith("原名")).length === 0, "正常轮次不留任何保留原名回退节点");
   check(e.httpTimeoutValues.every((v) => typeof v === "number"), "所有 HTTP 请求均传递了原生数值 timeout");
+}
+
+// 2b. 护栏触发：20 个全部查不到（0% < 15%）→ 判定接口异常，不删光、全部保留原名
+{
+  const e = createEnv();
+  const ns = Array.from({ length: 20 }, (_, i) => e.makeNode({ name: `原名${i}`, server: `10.0.1.${i + 1}` }, { exitFail: true }));
+  const out = await e.run(ns, { bs: 5, timeout: 50, offtz: false });
+  check(out.length === 20, "全失败触发 <15% 护栏时 20 个节点全部保留不被删光", `out=${out.length}`);
+  check(out.every((n) => /^原名\d+$/.test(n.name)), "护栏保留节点名称保持原名不加序号", JSON.stringify(out.slice(0, 5).map((n) => n.name)));
+}
+
+// 2c. 429 限流自动走 Cloudflare 备用源补查，不删节点、写入缓存且二次命中
+{
+  const e = createEnv();
+  const ns = [];
+  for (let i = 0; i < 10; i++) ns.push(e.makeNode({ name: "N" + i, server: "10.60.0." + (i + 1) }, landingOk("美国", "US", "23.40.0." + (i + 1))));
+  ns.push(e.makeNode({ name: "限流A", server: "10.61.0.1" }, Object.assign({}, landingOk(), { landing429: true, cfLoc: "JP", cfIp: "198.51.100.101" })));
+  ns.push(e.makeNode({ name: "限流B", server: "10.61.0.2" }, Object.assign({}, landingOk(), { landingRateMsg: "quota exceeded for this ip", cfLoc: "HK", cfIp: "198.51.100.102" })));
+  ns.push(e.makeNode({ name: "限流双失败", server: "10.61.0.3" }, Object.assign({}, landingOk(), { landing429: true, cfFail: true })));
+  const out = await e.run(ns, { timeout: 100, offtz: false });
+  check(out.length === 12, "2 个 429 经备用源救回 + 1 个双失败剔除（共 12 出）", JSON.stringify(out.map((n) => n.name)));
+  check(out.some((n) => n.name.startsWith("日本")) && out.some((n) => n.name.startsWith("香港")), "429 补查节点使用备用源国家码映射中文命名", JSON.stringify(out.map((n) => n.name)));
+  check(!out.some((n) => n.name.includes("限流双失败")), "429 且备用源也失败的真失败节点被剔除");
+  check(JSON.stringify(e.notify.at(-1)).includes("429补回2个"), "通知明确报告 429 备用源补回 2 个", JSON.stringify(e.notify.at(-1)));
+  const lBefore = e.calls.landing, cfBefore = e.calls.cf;
+  const out2 = await e.run(ns, { timeout: 100, offtz: true });
+  check(e.calls.cf === cfBefore, "补查结果写入主落地缓存，二次运行不再请求备用源");
 }
 
 // 3. 落地成功但 SPEC/INIA/DNS 全失败仍按落地命名，不被删除
@@ -70,7 +97,7 @@ const md5 = (s) => crypto.createHash("md5").update(s, "utf8").digest("hex");
   // 回退节点原名不加序号
   const eFallback = createEnv();
   const fbOut = await eFallback.run([eFallback.makeNode({ name: "原名A-特殊", server: "10.50.0.1" }, { exitFail: true }), eFallback.makeNode({ name: "原名B", server: "10.50.0.2" }, landingOk("日本", "JP", "23.4.55.1"))], { offtz: true });
-  check(fbOut.some((n) => n.name === "原名A-特殊") && fbOut.some((n) => n.name === "日本 01"), "回退节点保持原名字节不变（不加 01），命名节点正常编号", JSON.stringify(fbOut.map((n) => n.name)));
+  check(fbOut.length === 1 && fbOut[0].name === "日本 01", "非护栏保护时未查到落地的回退节点被剔除，仅保留干净命名节点", JSON.stringify(fbOut.map((n) => n.name)));
 }
 
 // 5. 不传 h/min 时给 set 第三参数传 undefined（沿用官方默认 TTL）
@@ -143,7 +170,7 @@ const md5 = (s) => crypto.createHash("md5").update(s, "utf8").digest("hex");
   // 节点立刻恢复但仍在 10 分钟负缓存期内：不再请求，保留原名
   faults.dynamicLanding["10.90.0.1"] = null; // 网络层面恢复可达，节点配置完全不变
   const out2 = await eDyn.run([n1], { h: "48", offtz: true });
-  check(eDyn.calls.landing === lAfter1 && out2[0].name === "DeadNode-1", "负缓存期内不重复请求不可达节点且保留原名");
+  check(eDyn.calls.landing === lAfter1 && out2.length === 0, "负缓存期内不重复请求且该查不到节点被剔除（1个节点不触发<15%护栏）");
 
   // 模拟 10 分钟已过（把过期时间改到过去）：官方 get 判过期自动重查，成功恢复命名
   negEntries[0][1].time = Date.now() - 1000;
@@ -151,4 +178,4 @@ const md5 = (s) => crypto.createHash("md5").update(s, "utf8").digest("hex");
   check(eDyn.calls.landing === lAfter1 + 1 && out3[0].name.startsWith("日本"), "负缓存到期后自动重新查询并恢复正常命名", JSON.stringify(out3.map((n) => n.name)));
 }
 
-report("v1.4.0 单元与缓存/I/O/并发测试");
+report("v1.4.1 单元与缓存/I/O/并发测试");

@@ -124,7 +124,7 @@ const { check, report } = createCheck();
   const a3 = e.makeNode({ name: "orig5", server: "10.80.0.5" }, landingOk("美国", "US", "23.9.0.5"));
   const out = await e.run([a1, b1, a2, f1, a3], { offtz: true });
   const names = out.map((n) => n.name).join("|");
-  check(names === "美国 01|日本 01|美国 02|保留原名-穿插|美国 03", "穿插同名与回退混合时名称归属与顺序正确", names);
+  check(names === "美国 01|日本 01|美国 02|美国 03" && out.length === 4, "穿插同名节点编号归属正确，失败节点被剔除无残留原名", names);
 }
 
 // 10. 多个回退节点原名相同时去重保证唯一，不冲突的仍原名
@@ -132,10 +132,12 @@ const { check, report } = createCheck();
   const e = createEnv();
   const f1 = e.makeNode({ name: "同名提示", server: "10.90.1.1" }, { exitFail: true });
   const f2 = e.makeNode({ name: "同名提示", server: "10.90.1.2" }, { exitFail: true });
-  const ok1 = e.makeNode({ name: "ok", server: "10.90.1.3" }, landingOk("香港", "HK", "23.77.0.1"));
-  const out = await e.run([f1, f2, ok1], { offtz: true });
+  const fails = [f1, f2];
+  for (let i = 0; i < 10; i++) fails.push(e.makeNode({ name: "其他" + i, server: "10.90.1." + (i + 10) }, { exitFail: true }));
+  // 12 个全失败（0% < 15%）触发护栏保留原名 → 同名提示撞名去重
+  const out = await e.run(fails, { offtz: true, timeout: 50 });
   const names = out.map((n) => n.name);
-  check(new Set(names).size === names.length && names.includes("同名提示") && names.includes("同名提示 01") && names.includes("香港 01"), "撞名回退去重且唯一，其余原名不变", JSON.stringify(names));
+  check(new Set(names).size === names.length && names.includes("同名提示") && names.includes("同名提示 01") && out.length === 12, "护栏保留原名时同名撞名也保证全局唯一", JSON.stringify(names));
 }
 
-report("v1.4.0 边界与命名回归测试");
+report("v1.4.1 边界与命名回归测试");

@@ -1,4 +1,4 @@
-// 主流程：安全通知与存储隔离 → 缓存预扫描 → 滚动并发 → 去重/编号 → 单次落盘缓存。
+// 主流程：缓存预扫描 → 滚动并发处理 → 剔除/去重 → 编号去重名 → 统一落盘。
 function safeNotify(...parts) {
   try { if (typeof $.notify === "function") $.notify(...parts); } catch {}
 }
@@ -55,6 +55,7 @@ async function operator(e = [], targetPlatform, env) {
     klog(`设定api超时: ${zhTime(state.timeout)}`);
     klog(`有缓api超时: ${zhTime(state.cd)}`);
 
+    // 统计落地缓存命中数与最早过期时间；命中过半（onen=true）时改用 cd 超时（若 cd>=1）且不发开始/进度通知。
     let expiryNotice = "", expirySummary = "";
     let cachedCount = 0;
     const cachedRemainingList = [];
@@ -95,6 +96,7 @@ async function operator(e = [], targetPlatform, env) {
       landingIpCount++;
     };
 
+    // 滚动并发：起 min(bs, 节点数) 个 worker 共享 nextIndex 游标（自增在 await 前同步完成，不会重复领任务），完成一个补一个。
     const worker = async () => {
       while (nextIndex < originalNodes.length) {
         const pk = originalNodes[nextIndex++];
@@ -110,9 +112,17 @@ async function operator(e = [], targetPlatform, env) {
     const workerCount = Math.min(bs, originalNodes.length);
     await Promise.all(Array.from({ length: workerCount }, () => worker()));
 
-    e = xy ? originalNodes : dedupNodes(originalNodes);
+    const failedLandingCount = ein - namedCount;
+    // xy 不剔除不去重；非 xy 触发 <15% 护栏时不按查不到剔除（无 qc 的保留原名，有 qc 的仍去重）；其余只留命名成功节点并去重。
+    const guardTripped = !xy && doLanding && ein >= 10 && (namedCount / ein) < 0.15;
+    if (!xy) {
+      if (guardTripped) e = dedupNodes(originalNodes);
+      else e = dedupNodes(originalNodes.filter((node) => namedNodesSet.has(node)));
+    }
     const eout = e.length;
+    const removedLandingFailCount = (!xy && !guardTripped) ? failedLandingCount : 0;
 
+    // Surge 下全部节点落地 IP 相同：多半是 Sub-Store 不支持指定节点发请求（全从本机出去了），提示后提前返回。
     if (eout > 3 && isSurge && doLanding && landingIpCount === ein && allLandingSame) {
       klog("未使用带指定节点功能的 SubStore, 或所有节点落地IP相同");
       if (!offtz) {
@@ -126,7 +136,7 @@ async function operator(e = [], targetPlatform, env) {
       return jxh(removeqc(e), numone);
     }
 
-    // 只对成功命名的节点编号；保留原名的回退节点名称逐字不变，整体节点顺序保持原样
+    // 成功节点编号；未成功节点（xy 或护栏下）保留原名，撞名时追加序号保证唯一。
     const namedList = e.filter((node) => namedNodesSet.has(node));
     const numberedNames = buildNumberedNames(namedList, numone);
     const nameByNode = new Map();
@@ -138,7 +148,6 @@ async function operator(e = [], targetPlatform, env) {
       if (namedNodesSet.has(node)) {
         copy.name = nameByNode.get(node);
       } else {
-        // 回退节点不冲突时逐字保留原名；若原名与已有输出撞名，仅对撞名项加序号保证 Loon 内名称唯一
         let candidate = node.name;
         let suffixNum = 1;
         while (usedNames.has(candidate)) {
@@ -151,11 +160,13 @@ async function operator(e = [], targetPlatform, env) {
     });
 
     const timeDiff = Date.now() - startTime;
-    const keptCount = ein - namedCount;
+    const dedupRemovedCount = (ein - removedLandingFailCount) - eout;
 
     if (state.apiRead > 0) klog(`读取api缓存: ${state.apiRead} 个`);
     if (state.apiWrite > 0) klog(`写入api缓存: ${state.apiWrite} 个`);
-    klog(`命名成功: ${namedCount} 个, 保留原名: ${keptCount} 个, 输出: ${eout} 个`);
+    klog(`落地命名: ${namedCount} 个, 剔除未查到: ${removedLandingFailCount} 个, 去重减少: ${dedupRemovedCount} 个, 输出: ${eout} 个`);
+    if (guardTripped) klog(`防误删护栏触发: 本轮落地成功率仅 ${Math.round((namedCount / ein) * 100)}% (<15%)，判定接口异常，保留原名未剔除`);
+    if (state.rl429Count > 0) klog(`429限流兜底: 触发 ${state.rl429Count} 次, 备用源补查成功 ${state.rlRescuedCount} 个`);
     klog("缓存命中状态: " + (state.onen ? "过半" : "未过半") + (expirySummary ? "，" + expirySummary : ""));
     klog(`此方法总用时: ${zhTime(timeDiff)}\n----节点处理器----\n`);
 
@@ -163,9 +174,11 @@ async function operator(e = [], targetPlatform, env) {
     if (state.apiWrite > 0) parts.push(`写入缓存:${state.apiWrite}, `);
     if (state.apiRead > 0) parts.push(`读取缓存:${state.apiRead}, `);
     if (expiryNotice) parts.push(expiryNotice);
-    parts.push(`命名${namedCount}个`);
-    if (keptCount > 0) parts.push(`、保留原名${keptCount}个`);
-    if (eout !== ein) parts.push(`、去重后剩${eout}个`);
+    parts.push(`输出${eout}个`);
+    if (removedLandingFailCount > 0) parts.push(`、剔除查不到${removedLandingFailCount}个`);
+    if (dedupRemovedCount > 0) parts.push(`、去重${dedupRemovedCount}个`);
+    if (guardTripped) parts.push(`、接口异常保护未剔除`);
+    if (state.rlRescuedCount > 0) parts.push(`、429补回${state.rlRescuedCount}个`);
     parts.push(`，用时:${zhTime(timeDiff)}`);
     if (!offtz) safeNotify(`${subcoll}${tzname} 共${ein}个节点`, "", parts.join(""));
     return e;

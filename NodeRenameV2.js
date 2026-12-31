@@ -1,103 +1,44 @@
 /*
-V2 节点处理器（基于真实 Loon 2.46.2 生产环境实测修订）：
-1. 滚动并发：最多 bs 个节点同时处理，完成一个补下一个；每次 HTTP 请求同时设置原生 timeout，超时由系统断开底层连接。
-2. 失败不丢节点：落地、DNS、国内运营商或入口归属接口任何一项超时/失败，只影响名称细化，节点本身保留原名，绝不因查询失败从订阅删除。
-3. 数据源实测选型：
-   - 落地归属经代理节点访问：http://ip-api.com（精简返回字段，真机实测成功率与速度远优于经节点访问 ipwho.is）。
-   - 国内入口运营商/省市：api-v3.speedtest.cn（仅在开启入口参数时查询，用 countryCode==="CN" 判大陆入口）。
-   - 非大陆入口与 IPv6 入口归属：ipwho.is（HTTPS 直连查询指定 IP，不经节点）。
-   - 域名解析：223.5.5.5 / 223.6.6.6（失败回退原域名继续处理）。
-4. 缓存安全：复用官方 scriptResourceCache 读写格式，运行期间在内存累积，结束统一只落盘一次；传 h/min 才指定 TTL，否则沿用官方设置；绝不写全局 TTL 键、绝不自动清空共享缓存。
-注意：此脚本仅支持 Surge 和 Loon
+V2 节点处理器（Loon 2.46.2 实测）：按真实落地归属地重命名，默认如 "美国 01"（大陆用城市名，台湾统一 "台湾"）。
+支持 Surge / Loon。用法：Sub-Store 脚本操作添加，参数拼在链接 # 后（如 #bs=12&timeout=5000&flag）或用内联参数。
+
+删节点规则（非 xy 模式）：查不到落地的节点会被剔除，内置三重防误删：
+1. 默认 timeout=5000ms：经节点落地常需 2～4.5 秒，设 2000 易误删慢节点。
+2. 遇 429/限流自动改用 Cloudflare trace 经同一节点补查，补回结果写入主缓存。
+3. 节点数 >=10 且落地成功率 <15% 判定接口整体故障，本轮不按查不到剔除（未查到的保留原名，成功节点仍去重）。
+落地失败另记 10 分钟负缓存（ng3- 前缀，不受 h/min 影响）。入口查询（DNS/SPEC/ipwho.is）失败只影响前缀，绝不删节点。
+
+数据源：落地经节点访问 ip-api.com（备用 CF trace）；入口本机直连查 speedtest.cn（国内 IPv4）和 ipwho.is；DNS 用 223.5.5.5/223.6.6.6。
+缓存：复用官方 scriptResourceCache 格式，运行中只写内存、结束统一落盘一次；不传 h/min 沿用官方 TTL；从不清共享缓存。
+链接注意：布尔写 flag 或 flag=true（"false" 为关）；fgf= 会被解析为 true，脚本已按空字符串处理；值含 =、&、# 需 URL 编码。
+通知：缓存未过半发开始/结束通知（>=10 节点加发 50% 进度），过半只发结束；offtz 全关。
 符号：🅳电信 🅻联通 🆈移动 🅶广电 🅲公司 🆉直连 🆇境外 🎮游戏
-原作者：@Key @奶茶姐 @小一 @可莉🅥
-V2 修改：ColinYYCC
-用法：Sub-Store 脚本操作中添加，支持链接参数或内联参数。
-日期：2026-12-31
-参数写法示例：#bs=20&timeout=5000（链接 # 后的键值对按官方规则解析：无值参数为 true，值均为字符串）
+作者：@Key @奶茶姐 @小一 @可莉🅥 / V2: ColinYYCC    日期：2026-12-31
 ----------------
-以下是支持的参数：
-无参数时节点命名为落地名称加序号，如 "美国 01"、"香港 01"；大陆落地用城市名，台湾统一显示 "台湾"。
-同名节点按名称分组加 01/02… 序号；查询失败未改名的节点保留原名且不参与彼此去重（不丢节点）。
-首次运行（缓存命中未过半）会通知开始与结束；节点数 >=10 时在约 50% 进度额外通知一次；开启 offtz 后不发任何通知。
-
-# 入口参数
-[iisp]      增加入口运营商或直连标识；
-[city]      增加入口城市文字标识；
-[sheng]     增加入口省份文字标识；
-[yuan]      境外入口显示真实入口属地（未开启时统一标为“境外”）；
-[inflag]    增加入口国家或地区旗帜（直连节点取落地旗帜）；
-
-# 落地参数
-[yisp]      显示落地运营商名称；
-[yw]        落地归属地使用英文国家码（如 US、JP）；
-[xy]        仅查入口并保留原名拼接；若同时开启 yisp/yw/flag 仍会查落地，但保留节点与拼接原名逻辑仍生效；
-
-# 图标参数
-[game]      节点原名含 game/游戏 时增加游戏标识；
-[flag]      增加落地旗帜；与入口参数组合时也影响入口图标与游戏图标；
-[bl]        保留倍率标识（0 倍或 1 倍不显示）；
-[snone]     某组只有 1 个节点时去掉序号；
-
-# 分隔符参数
-[fgf=]      入口和落地之间的分隔符，默认空格；传 fgf=（空值）表示空字符串；
-[sn=]       名称与序号/倍率之间的分隔符，默认空格；
-[name=]     机场名称前缀；
-
-# 通知参数
-[offtz]     关闭全部脚本通知（true 开启，false/"false"/"0" 关闭）；
-
-# 解析参数
-[dnsjx]     把节点域名解析为 IPv4/IPv6 后写回 server（解析失败保留原 server 不动）；
-
-# 逻辑参数
-[bs=]       并发数，默认 10，范围 1～100，非法值回退 10；
-
-# 缓存参数
-[h=]        缓存有效期（小时，正数）；与 min 同时传入优先 min；不传则沿用 Sub-Store 官方缓存 TTL；
-[min=]      缓存有效期（分钟，正数）；同上；
-
-# 超时参数
-[timeout=]  单次接口请求超时（毫秒），默认 5000（真机实测经节点落地查询多在 2～4.5 秒返回），传多少用多少，失败不重试；
-[cd=]       缓存命中过半时未命中节点的处理：默认 0 表示仍按正常 timeout 查询；
-            设为 >=1（如 460）时，缓存命中过半后未命中节点改用该毫秒值作为单次超时（更快失败但始终保留节点）；
-
-# 其他参数
-[debug]     调试日志，默认关闭。
+参数说明：
+[bs=]       并发数，默认 10，范围 1～100（小数取整），非法回退 10。
+[timeout=]  单次请求超时（毫秒），默认 5000；非 xy 下设太短会把慢节点当查不到剔除。
+[cd=]       缓存命中过半后未命中节点的超时（毫秒）：默认 0 沿用 timeout；>=1 改用该值（太小同样会超时剔除，并非保留）。
+[h=]/[min=] 缓存有效期（小时/分钟，正数），同传优先 min；不传沿用官方设置。
+[xy]        保留模式：不剔除、不去重，名字末尾拼原名；开 yisp/yw/flag 仍查落地并把落地信息拼在原名前。
+[flag]      加落地旗帜；开启后运营商/游戏/直连等标识优先用图标。
+[inflag]    名字最前加入口旗帜（直连取落地旗帜）。
+[iisp]      入口运营商或直连/境外文字。
+[city]      入口城市文字（大陆入口）。
+[sheng]     入口省份文字（大陆入口）。
+[yuan]      境外入口显示国家名（需配合 iisp/city/sheng 才拼入；不开统一标"境外"）。
+[yisp]      落地名后显示落地运营商。
+[yw]        落地用两位英文国家码（大陆仍优先城市名）。
+[game]      原名含 game/游戏 时加游戏标识（有 flag 用 🎮，否则 "Game"）。
+[bl]        保留原名倍率（如 2X；0、1 倍不显示）。
+[snone]     完全相同的名字只有 1 个时不加序号。
+[fgf=]      入口与落地间分隔符，默认空格；fgf= 表示空字符串。
+[sn=]       名字与序号/倍率间分隔符，默认空格。
+[name=]     前缀（在入口图标前、inflag 旗帜后）。
+[dnsjx]     把域名解析出的合法 IP 写回 server（失败不改）。
+[offtz]     关闭全部通知。
+[debug]     输出调试日志，默认关。
 */
-const SUB_STORE_SCHEMA = {
-  title: "节点处理器",
-  description: "根据接口返回的真实结果重命名节点；查询超时或失败保留原名，不丢节点。",
-  scope: ["Surge", "Loon"],
-  author: "@Key @奶茶姐 @小一 @可莉, ColinYYCC",
-  updateTime: "2026-12-31 16:00:00",
-  version: "1.4.0",
-  params: {
-    flag: { datatype: "boolean", description: "增加落地旗帜；与入口参数组合时也影响部分入口/游戏图标", defaultValue: false },
-    inflag: { datatype: "boolean", description: "增加入口国家或地区的旗帜标识", defaultValue: false },
-    xy: { datatype: "boolean", description: "默认仅查入口并保留原名拼接；开启 yisp/yw/flag 仍查落地但 xy 拼接保留逻辑仍生效", defaultValue: false },
-    iisp: { datatype: "boolean", description: "增加入口运营商或者直连标识", defaultValue: false },
-    city: { datatype: "boolean", description: "增加入口城市文字标识", defaultValue: false },
-    sheng: { datatype: "boolean", description: "增加入口省份文字标识", defaultValue: false },
-    yuan: { datatype: "boolean", description: "为境外入口添加真实的入口属地标识，未配置时统一标记为[境外]", defaultValue: false },
-    yisp: { datatype: "boolean", description: "显示落地详细运营商名称", defaultValue: false },
-    yw: { datatype: "boolean", description: "落地归属地使用英文国家码标识", defaultValue: false },
-    game: { datatype: "boolean", description: "增加游戏节点标识", defaultValue: false },
-    bl: { datatype: "boolean", description: "保留倍率标识（0 和 1 除外）", defaultValue: false },
-    snone: { datatype: "boolean", description: "清理某地区内只有一个节点的序号", defaultValue: false },
-    offtz: { datatype: "boolean", description: "关闭脚本全部通知", defaultValue: false },
-    dnsjx: { datatype: "boolean", description: "将节点域名解析为 IP 写回 server，失败保留原 server", defaultValue: false },
-    debug: { datatype: "boolean", description: "调试日志，普通用户不建议使用", defaultValue: false },
-    fgf: { datatype: "string", description: "入口和落地之间的分隔符，默认空格", defaultValue: " " },
-    sn: { datatype: "string", description: "国家与序号之间的分隔符，默认空格", defaultValue: " " },
-    name: { datatype: "string", description: "为节点添加机场名称前缀", defaultValue: "" },
-    timeout: { datatype: "number", description: "单次接口请求超时（毫秒），默认 5000，传多少用多少，失败不重试不丢节点", defaultValue: 5000 },
-    cd: { datatype: "number", description: "缓存命中过半时未命中节点查询超时：默认 0 沿用 timeout；>=1 时按该毫秒值快速查询", defaultValue: 0 },
-    bs: { datatype: "number", description: "并发数，默认 10，范围 1～100，非法值回退 10", defaultValue: 10 },
-    h: { datatype: "number", description: "节点缓存有效期（小时，正数），与 min 同传优先 min，不传沿用官方设置", defaultValue: "" },
-    min: { datatype: "number", description: "节点缓存有效期（分钟，正数），与 h 同传优先 min，不传沿用官方设置", defaultValue: "" },
-  },
-};
 
 // ===== 实现部分（由 analysis/build-candidate.mjs 从 optimized-src 生成；请改分片后重新生成） =====
 
@@ -107,7 +48,7 @@ var MD5=function(e){var t=M(V(Y(X(e),8*e.length)));return t.toLowerCase()};funct
 
 
 // ===== runtime.js =====
-// 常量、参数解析与校验、UTF-8 MD5、IP 规范化与每次运行独立的状态。
+// 常量、参数解析、MD5、IP 规范化与单轮运行状态。
 const $ = $substore;
 const args = $arguments || {};
 const { isLoon, isSurge } = $substore.env || {};
@@ -115,18 +56,19 @@ const TARGET = isLoon ? "Loon" : isSurge ? "Surge" : undefined;
 
 const IPWHO_URL = "https://ipwho.is/";
 const SPEEDTEST_URL = "https://api-v3.speedtest.cn/ip?ip=";
-const IP_API_LANDING_URL = "http://ip-api.com/json/?lang=zh-CN&fields=status,query,country,countryCode,city,regionName,isp";
+const IP_API_LANDING_URL = "http://ip-api.com/json/?lang=zh-CN&fields=status,query,country,countryCode,city,isp";
+const CF_TRACE_URL = "https://www.cloudflare.com/cdn-cgi/trace";
 const ALI_DNS = ["223.5.5.5", "223.6.6.6"];
 
 const DEFAULT_TIMEOUT_MS = 5000;
 const DEFAULT_CONCURRENCY = 10;
 const MAX_CONCURRENCY = 100;
-const MAX_TIMER_MS = 2147483647;
-// 落地失败短期负缓存 10 分钟：防止不可达节点每次刷新都拖满超时；到期自动重试，不受 h/min 影响。
-const LANDING_NEG_TTL_MS = 6e5;
+const MAX_TIMER_MS = 2147483647; // setTimeout 最大安全毫秒数（2^31-1），超过会溢出立刻触发
+const LANDING_NEG_TTL_MS = 6e5; // 落地失败负缓存固定 10 分钟，不受 h/min 影响
 
 const ISP_ICONS = { 电信: "🅳", 联通: "🅻", 移动: "🆈", 广电: "🅶" };
 const GAME_PATTERN = /game|游戏/i;
+// 倍率匹配顺序："倍率2" → "2倍" → 独立 "x2"（排除 x100M 等单位写法）→ "2x"。
 const RATE_PATTERNS = [
   /倍率\s*(\d+(?:\.\d+)?)/,
   /(\d+(?:\.\d+)?)\s*倍/,
@@ -143,7 +85,7 @@ function toBool(value) {
   return value === true || value === "true" || value === 1 || value === "1";
 }
 
-// 链接参数里无值写法（如 fgf=）会被官方解析成布尔 true：字符串参数遇 true 视为空字符串。
+// 链接里 fgf= 会被官方解析成布尔 true：字符串参数遇 true 视为空字符串。
 function toStringParam(value, fallback) {
   if (value === undefined || value === null) return fallback;
   if (typeof value === "boolean") return "";
@@ -151,6 +93,7 @@ function toStringParam(value, fallback) {
 }
 
 function toFiniteNumber(value) {
+  // 排除布尔与空串，避免 Number(false)=0 被当成 0ms 超时
   if (value === null || value === undefined || value === "" || typeof value === "boolean") return NaN;
   return Number(value);
 }
@@ -191,6 +134,7 @@ function readConcurrency(value) {
   return integer;
 }
 
+// FGF=fgf 分隔符，XHFGF=sn 序号分隔符，FIRST_NAME=name 前缀，numone=snone，dns=dnsjx。
 const FGF = toStringParam(args.fgf, " ");
 const XHFGF = toStringParam(args.sn, " ");
 const FIRST_NAME = toStringParam(args.name, "");
@@ -204,7 +148,7 @@ const hourRaw = toStringParam(args.h, "");
 const minMs = readDurationMs(minRaw, 6e4, "min");
 const hourMs = readDurationMs(hourRaw, 36e5, "h");
 if (minRaw !== "" && hourRaw !== "") paramWarnings.push("h 与 min 同时传入，优先使用 min（若 min 无效则使用 h）");
-// 仅在用户显式传入合法 h/min 时指定 TTL；否则传 undefined 让官方 set 使用官方设置。
+// 仅在显式传入合法 h/min 时指定 TTL，否则传 undefined 让官方 set 用官方默认。
 const customCacheTtlMs = minMs !== null ? minMs : (hourMs !== null ? hourMs : null);
 
 const INITIAL_CD = readBoundedNumber(args.cd, 0, 0, MAX_TIMER_MS, "cd");
@@ -215,8 +159,8 @@ function hasScriptCache() {
   return typeof scriptResourceCache !== "undefined" && scriptResourceCache !== null;
 }
 
-// 每次 operator 调用独立的状态与缓存 Map，避免跨次/并发调用互相污染。
 function createRunState() {
+  // 顶包 this：resourceCache 指向官方真实缓存表，_persist 换成空函数，实现只写内存、结束统一落盘一次。
   const batchCacheThis = { _persist() {} };
   Object.defineProperty(batchCacheThis, "resourceCache", {
     get() { return hasScriptCache() ? scriptResourceCache.resourceCache : undefined; },
@@ -224,7 +168,7 @@ function createRunState() {
   return {
     cd: INITIAL_CD,
     timeout: INITIAL_TIMEOUT,
-    onen: false,
+    onen: false, // 落地缓存是否命中过半
     apiRead: 0,
     apiWrite: 0,
     cacheDirty: false,
@@ -232,6 +176,8 @@ function createRunState() {
     batchCacheThis,
     landingCache: new Map(),
     negLandingMem: new Set(),
+    rl429Count: 0,
+    rlRescuedCount: 0,
     aliCache: new Map(),
     specCache: new Map(),
     entryCache: new Map(),
@@ -245,6 +191,7 @@ function utf8ToBinaryString(text) {
   if (typeof TextEncoder !== "undefined") {
     const bytes = new TextEncoder().encode(str);
     let out = "";
+    // 分 8192 字节一块转，防止 fromCharCode 参数过多栈溢出
     for (let i = 0; i < bytes.length; i += 8192) {
       out += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
     }
@@ -265,7 +212,7 @@ function utf8ToBinaryString(text) {
   return out;
 }
 
-// 原 MD5 按 charCode & 255 取字节，先转 UTF-8 字节串即可避免非 ASCII 截断碰撞；纯 ASCII 哈希保持不变。
+// 先转 UTF-8 字节串再算 MD5，避免中文按 charCode&255 截断碰撞；纯 ASCII 结果不变。
 function md5Utf8(text) {
   return MD5(utf8ToBinaryString(text));
 }
@@ -284,6 +231,7 @@ function delog(...parts) {
 }
 
 function withTimeout(promise, ms, label) {
+  // 只让 Promise 超时 reject，不能断开底层网络（断连靠 options.timeout）
   let timer;
   return new Promise((resolve, reject) => {
     timer = setTimeout(() => reject(new Error(label)), ms);
@@ -300,6 +248,7 @@ function isValidIPv4(value) {
   return parts.length === 4 && parts.every((part) => /^\d{1,3}$/.test(part) && Number(part) <= 255);
 }
 
+// IPv6 展开为 8 个整数（兼容 []、%网卡、::、尾嵌 IPv4），非法返回 null。
 function parseIPv6Groups(value) {
   if (typeof value !== "string") return null;
   let text = value.trim();
@@ -351,6 +300,7 @@ function canonicalIpOrLower(value) {
   return ip || (typeof value === "string" ? value.trim().toLowerCase() : "");
 }
 
+// 排除 name 等易变字段：否则脚本改完节点名后，下一轮缓存键全变、缓存全失效。
 const VOLATILE_NODE_FIELDS = new Set([
   "name", "id", "subName", "_subName", "_subDisplayName", "_collectionName", "_collectionDisplayName",
   "qc", "keyrk", "keyoutld", "keyinsp", "keyinipapi", "_origIdx",
@@ -365,6 +315,7 @@ function stableSerialize(value) {
   return JSON.stringify(value);
 }
 
+// 落地缓存键前缀 ld3- 用于与旧版缓存隔离。
 function getLandingKey(state, node) {
   let key = state.landingKeyCache.get(node);
   if (key === undefined) {
@@ -379,13 +330,14 @@ function getLandingKey(state, node) {
 
 
 // ===== api.js =====
-// 四类接口的缓存读取、批量缓存写入、原生超时请求封装。
+// 接口查询与缓存：只缓存校验通过的数据；失败不写长期缓存（落地失败另记 10 分钟负缓存）。
 function safeGetCacheItem(key) {
   if (!hasScriptCache() || typeof scriptResourceCache.get !== "function") return null;
   try { return scriptResourceCache.get(key); } catch { return null; }
 }
 
 function safeGetCacheTime(key) {
+  // 官方 gettime 返回绝对过期时间戳（非剩余时间）
   if (!hasScriptCache() || typeof scriptResourceCache.gettime !== "function") return NaN;
   try {
     const value = scriptResourceCache.gettime(key);
@@ -395,7 +347,6 @@ function safeGetCacheTime(key) {
   } catch { return NaN; }
 }
 
-// 运行结束统一调用一次真实 _persist 落盘；任何异常都不影响节点结果返回。
 function flushScriptCacheOnce(state) {
   if (!state.cacheDirty) return;
   state.cacheDirty = false;
@@ -403,8 +354,9 @@ function flushScriptCacheOnce(state) {
   try { scriptResourceCache._persist(); } catch (error) { delog("缓存统一落盘失败(已忽略): " + (error && error.message)); }
 }
 
-async function cachedQuery(state, { cache, cacheKey, timeoutLabel, timeoutMs, request, parse, isCacheable }) {
-  if (cache.has(cacheKey)) return cache.get(cacheKey);
+// memKey 默认等于 cacheKey，供备用补查传不同内存键绕开本轮已失败的 Promise。
+async function cachedQuery(state, { cache, cacheKey, memKey = cacheKey, timeoutLabel, timeoutMs, request, parse, isCacheable, rawText = false }) {
+  if (cache.has(memKey)) return cache.get(memKey);
   const pending = (async () => {
     const cached = safeGetCacheItem(cacheKey);
     if (cached !== null && cached !== undefined && isCacheable(cached)) {
@@ -413,15 +365,16 @@ async function cachedQuery(state, { cache, cacheKey, timeoutLabel, timeoutMs, re
     }
     const ms = state.onen && state.cd >= 1 ? state.cd : timeoutMs;
     const options = request();
-    options.timeout = ms; // 同时交给底层原生超时，让超时请求真正断开，不堆积后台连接
+    // options.timeout 让原生层超时断开 socket；外层计时器 ms+200 只兜底防 Promise 挂死
+    options.timeout = ms;
     const response = await withTimeout($.http.get(options), ms + 200, timeoutLabel);
     if (response && typeof response.statusCode === "number" && response.statusCode >= 400) {
       throw new Error(timeoutLabel + "-HTTP-" + response.statusCode);
     }
-    const data = parse(JSON.parse(response.body));
+    const data = parse(rawText ? String(response && response.body || "") : JSON.parse(response.body));
     if (isCacheable(data) && hasScriptCache() && typeof scriptResourceCache.set === "function") {
       try {
-        // 借用官方 set 写入真实 resourceCache（官方 {time, data} 格式与正确 TTL），跳过每次 set 的整表落盘。
+        // 借用官方 set 写官方 {time,data} 格式与 TTL，但跳过每次落盘
         scriptResourceCache.set.call(
           state.batchCacheThis,
           cacheKey,
@@ -436,8 +389,8 @@ async function cachedQuery(state, { cache, cacheKey, timeoutLabel, timeoutMs, re
     }
     return data;
   })();
-  cache.set(cacheKey, pending);
-  pending.catch(() => {}); // 防止共享 Promise 产生未处理拒绝，原 pending 仍原样返回给调用方
+  cache.set(memKey, pending);
+  pending.catch(() => {}); // 防未处理拒绝告警，原 pending 照常抛给调用方
   return pending;
 }
 
@@ -451,6 +404,7 @@ function isUsableLandingData(data) {
 }
 
 function markLandingFailure(state, cacheKey) {
+  // 独立 ng3- 键存 10 分钟负缓存，不占用主缓存键，也不受 h/min 影响
   state.negLandingMem.add(cacheKey);
   const negKey = "ng3-" + cacheKey;
   if (!hasScriptCache() || typeof scriptResourceCache.set !== "function") return;
@@ -460,44 +414,95 @@ function markLandingFailure(state, cacheKey) {
   } catch (error) { delog("写入负缓存失败(已忽略): " + (error && error.message)); }
 }
 
+function isRateLimitError(error) {
+  // ip-api 限流除了 HTTP 429，也可能是 HTTP 200 且 message 含 quota / too many requests
+  const msg = String((error && error.message) || error || "");
+  return /HTTP-429|HTTP-403.*rate|rate\s*limit|quota|too\s+many\s+requests/i.test(msg);
+}
+
+function buildLandingRequestOptions(node, url) {
+  const policy = ProxyUtils.produce([node], TARGET);
+  if (typeof policy !== "string" || policy.trim() === "") throw new Error("produce-empty");
+  return { url, node: policy, "policy-descriptor": policy };
+}
+
+// 429/限流备用源：Cloudflare trace 只有 ip 和两位国家码 loc（无城市/ISP）。
+function queryLandingCfFallback(state, landingKey, node) {
+  return cachedQuery(state, {
+    cache: state.landingCache,
+    cacheKey: landingKey,
+    // memKey 必须加后缀：主查询刚失败，landingCache[landingKey] 已是 rejected Promise，不换键会直接返回失败结果
+    memKey: landingKey + "#cf-fallback",
+    timeoutLabel: "timeout-CF-OUTIA",
+    timeoutMs: state.timeout,
+    rawText: true,
+    isCacheable: isUsableLandingData,
+    request() { return buildLandingRequestOptions(node, CF_TRACE_URL); },
+    parse(text) {
+      const mIp = text.match(/(?:^|\n)\s*ip\s*=\s*([^\r\n]+)/);
+      const mLoc = text.match(/(?:^|\n)\s*loc\s*=\s*([A-Za-z]{2})\s*(?:\r?\n|$)/);
+      if (!mIp || !mLoc) throw new Error("CF trace 缺少 ip 或 loc");
+      const ip = mIp[1].trim();
+      const cc = mLoc[1].trim().toUpperCase();
+      if (!cc || !ip) throw new Error("CF trace 字段无效");
+      return {
+        country: countryNameFromCode(cc),
+        countryCode: cc,
+        city: "",
+        query: ip,
+        isp: "",
+      };
+    },
+  });
+}
+
+// 落地查询：先查负缓存 → 经节点查 ip-api → 限流则 CF trace 补查 → 仍失败记负缓存并抛错。
 async function queryLanding(state, node) {
   const landingKey = getLandingKey(state, node);
   const negKey = "ng3-" + landingKey;
   if (state.negLandingMem.has(landingKey) || safeGetCacheItem(negKey)) {
     throw new Error("landing-failed-cached");
   }
-  return cachedQuery(state, {
-    cache: state.landingCache,
-    cacheKey: landingKey,
-    timeoutLabel: "timeout-OUTIA",
-    timeoutMs: state.timeout,
-    isCacheable: isUsableLandingData,
-    request() {
-      const policy = ProxyUtils.produce([node], TARGET);
-      if (typeof policy !== "string" || policy.trim() === "") throw new Error("produce-empty");
-      return { url: IP_API_LANDING_URL, node: policy, "policy-descriptor": policy };
-    },
-    parse(raw) {
-      if (!raw || raw.status !== "success") throw new Error((raw && raw.message) || "ip-api fail");
-      const cc = typeof raw.countryCode === "string" ? raw.countryCode.toUpperCase() : "";
-      if (typeof raw.country !== "string" || raw.country.trim() === "") throw new Error("落地结果缺少 country");
-      if (!/^[A-Z]{2}$/.test(cc)) throw new Error("落地结果缺少有效 countryCode");
-      if (typeof raw.query !== "string" || raw.query.trim() === "") throw new Error("落地结果缺少 ip");
-      return {
-        country: normalizeCountryName(raw.country, cc),
-        countryCode: cc,
-        city: typeof raw.city === "string" ? raw.city : "",
-        query: raw.query.trim(),
-        isp: typeof raw.isp === "string" ? raw.isp : "",
-        regionName: typeof raw.regionName === "string" ? raw.regionName : "",
-      };
-    },
-  }).catch((error) => {
+  try {
+    return await cachedQuery(state, {
+      cache: state.landingCache,
+      cacheKey: landingKey,
+      timeoutLabel: "timeout-OUTIA",
+      timeoutMs: state.timeout,
+      isCacheable: isUsableLandingData,
+      request() { return buildLandingRequestOptions(node, IP_API_LANDING_URL); },
+      parse(raw) {
+        if (!raw || raw.status !== "success") throw new Error((raw && raw.message) || "ip-api fail");
+        const cc = typeof raw.countryCode === "string" ? raw.countryCode.toUpperCase() : "";
+        if (typeof raw.country !== "string" || raw.country.trim() === "") throw new Error("落地结果缺少 country");
+        if (!/^[A-Z]{2}$/.test(cc)) throw new Error("落地结果缺少有效 countryCode");
+        if (typeof raw.query !== "string" || raw.query.trim() === "") throw new Error("落地结果缺少 ip");
+        return {
+          country: normalizeCountryName(raw.country, cc),
+          countryCode: cc,
+          city: typeof raw.city === "string" ? raw.city : "",
+          query: raw.query.trim(),
+          isp: typeof raw.isp === "string" ? raw.isp : "",
+        };
+      },
+    });
+  } catch (primaryError) {
+    if (isRateLimitError(primaryError)) {
+      state.rl429Count++;
+      try {
+        const rescued = await queryLandingCfFallback(state, landingKey, node);
+        state.rlRescuedCount++;
+        return rescued;
+      } catch (fallbackError) {
+        delog("429限流备用补查也未成功: " + (fallbackError && fallbackError.message));
+      }
+    }
     markLandingFailure(state, landingKey);
-    throw error;
-  });
+    throw primaryError;
+  }
 }
 
+// 域名解析为 IPv4（本机直连阿里 DoH，不经节点）。
 async function resolveHost(state, host) {
   const literal = canonicalizeIp(host);
   if (literal) return literal;
@@ -513,16 +518,17 @@ async function resolveHost(state, host) {
         return { url: `https://${dnsServer}/resolve?name=${encodeURIComponent(host)}&type=A&short=1` };
       },
       parse(resdata) {
+        // "keyn" 不是合法 IPv4 故不会写入持久缓存；仅当请求本身抛错时才走 catch 回退原域名
         return Array.isArray(resdata) && typeof resdata[0] === "string" && isValidIPv4(resdata[0]) ? resdata[0] : "keyn";
       },
     });
   } catch (error) {
-    // DNS 失败只回退使用原域名，绝不中断该节点后续落地命名
     delog(host + " DNS解析未成功，回退原地址: " + (error && error.message));
     return host;
   }
 }
 
+// 国内 IPv4 入口归属（speedtest 接口，直连查指定 IP）。
 async function querySpec(state, ip) {
   return cachedQuery(state, {
     cache: state.specCache,
@@ -536,17 +542,16 @@ async function querySpec(state, ip) {
       const d = resdata.data;
       const cc = typeof d.countryCode === "string" && /^[A-Za-z]{2}$/.test(d.countryCode) ? d.countryCode.toUpperCase() : "";
       return {
-        country: typeof d.country === "string" ? d.country : "",
         regionName: typeof d.province === "string" ? d.province : "",
         city: typeof d.city === "string" ? d.city : "",
         isp: typeof d.isp === "string" ? d.isp : "",
-        ip: typeof d.ip === "string" ? d.ip : ip,
         countryCode: cc,
       };
     },
   });
 }
 
+// 入口归属兜底（ipwho.is，本机直连查指定地址，支持 IPv4/IPv6/域名）。
 async function queryEntry(state, ipOrHost) {
   return cachedQuery(state, {
     cache: state.entryCache,
@@ -580,19 +585,37 @@ async function queryEntry(state, ipOrHost) {
 
 
 // ===== naming.js =====
-// 国旗、国家名规范化、时间格式化、去重与编号等纯函数。
+// 纯函数工具：国旗、国家名规范化、格式化、去重与编号。
 function getflag(countryCode) {
   if (typeof countryCode !== "string" || !/^[A-Za-z]{2}$/.test(countryCode)) return "";
   const codePoints = countryCode.toUpperCase().split("").map((char) => 127397 + char.charCodeAt(0));
   return String.fromCodePoint(...codePoints).replace(/🇹🇼/g, "🇨🇳");
 }
 
+// 繁体/别名国家名统一为固定简体叫法，避免同一地区拆成两组编号。
 const T2S_COUNTRY_MAP = {
   中華民國: "台湾", 台灣: "台湾", 澳大利亞: "澳大利亚", 俄羅斯: "俄罗斯", 美國: "美国", 德國: "德国",
   英國: "英国", 法國: "法国", 韓國: "韩国", 泰國: "泰国", 馬來西亞: "马来西亚", 印度尼西亞: "印度尼西亚",
   菲律賓: "菲律宾", 荷蘭: "荷兰", 盧森堡: "卢森堡", 奧地利: "奥地利", 比利時: "比利时", 芬蘭: "芬兰",
   波蘭: "波兰", 烏克蘭: "乌克兰", 愛爾蘭: "爱尔兰", 阿聯酋: "阿联酋",
 };
+
+// CF trace 只给两位国家码 loc，按此表转中文名。
+const COUNTRY_CODE_CN_MAP = {
+  CN: "中国", HK: "香港", TW: "台湾", MO: "澳门", JP: "日本", US: "美国", SG: "新加坡", KR: "韩国",
+  GB: "英国", DE: "德国", FR: "法国", CA: "加拿大", AU: "澳大利亚", NL: "荷兰", RU: "俄罗斯",
+  TR: "土耳其", VN: "越南", TH: "泰国", MY: "马来西亚", ID: "印度尼西亚", PH: "菲律宾", IN: "印度",
+  LU: "卢森堡", CH: "瑞士", SE: "瑞典", NO: "挪威", FI: "芬兰", PL: "波兰", IT: "意大利", ES: "西班牙",
+  PT: "葡萄牙", BR: "巴西", AR: "阿根廷", MX: "墨西哥", IE: "爱尔兰", AT: "奥地利", BE: "比利时",
+  DK: "丹麦", CZ: "捷克", RO: "罗马尼亚", HU: "匈牙利", GR: "希腊", UA: "乌克兰", IL: "以色列",
+  AE: "阿联酋", SA: "沙特", KZ: "哈萨克斯坦", PK: "巴基斯坦", BD: "孟加拉", NP: "尼泊尔", MM: "缅甸",
+  KH: "柬埔寨", LA: "老挝", NZ: "新西兰", CL: "智利", CO: "哥伦比亚", PE: "秘鲁", EG: "埃及", ZA: "南非",
+};
+
+function countryNameFromCode(code) {
+  const cc = String(code || "").toUpperCase();
+  return COUNTRY_CODE_CN_MAP[cc] || cc;
+}
 
 function normalizeCountryName(country, countryCode) {
   const code = typeof countryCode === "string" ? countryCode.toUpperCase() : "";
@@ -613,7 +636,7 @@ function formatRemaining(ms) {
   return ms < 0 ? `已过期${zhTime(-ms)}` : `${zhTime(ms)}后过期`;
 }
 
-// 只对有 qc（成功查到落地并生成去重键）的节点去重；保留原名的回退节点一律保留，绝不因无 qc 被删。
+// 只按 qc（[入口标识, 落地IP]）去重；无 qc 的节点在此原样保留（删不删由外层决定）。
 function dedupNodes(nodes) {
   const seen = new Set();
   const kept = [];
@@ -635,7 +658,7 @@ function removeqc(nodes) {
   });
 }
 
-// 与输入下标一一对应返回新名称数组，不重排节点顺序，不修改入参。
+// 按 name 分组编 01、02 序号，返回与输入下标对应的名字数组，不改顺序。
 function buildNumberedNames(nodes, stripSingle = false) {
   const groups = new Map();
   for (let i = 0; i < nodes.length; i++) {
@@ -664,13 +687,14 @@ function jxh(nodes, stripSingle = false) {
 
 
 // ===== node-processor.js =====
-// 处理单个节点：各查询环节独立容错，任何接口失败都只影响名称细化，绝不抛出丢弃节点。
+// 处理单个节点：返回 true=成功命名，false=保留原名。入口查询失败只影响前缀，不影响返回值。
 async function processNode(pk, context) {
   const { doLanding, recordLanding, state } = context;
   const originalName = pk && typeof pk.name === "string" ? pk.name : "";
   delete pk.qc;
 
   try {
+    // outips=落地IP, outu=落地国家码, luodi=落地地名, yuanisp=落地运营商后缀
     let outips = "", outu = "", luodi = "", yuanisp = "", landingOk = false;
     if (doLanding) {
       try {
@@ -686,7 +710,7 @@ async function processNode(pk, context) {
       }
     }
 
-    // 非 xy 模式且未查到落地：保留原名、不写 qc（不参与去重，绝不丢节点）。
+    // 非 xy 查不到落地：返回 false 交给外层剔除（仅护栏触发时外层会保留原名）。
     if (doLanding && !landingOk && !xy) {
       pk.name = originalName;
       return false;
@@ -694,7 +718,8 @@ async function processNode(pk, context) {
 
     const inServer = await resolveHost(state, pk.server);
     const inServerKey = canonicalIpOrLower(inServer);
-    let inQcip = inServerKey;
+    let inQcip = inServerKey; // 去重键用的入口标识，查到入口详情后更新为接口返回 IP
+    // Oisp=运营商文字, Oispflag=入口图标, Osh=省, Oct=市, zhi=直连/境外/国家, iflag=入口旗
     let Oisp = "", Oispflag = "", Osh = "", Oct = "", zhi = "", iflag = "";
     let isCN = false;
 
@@ -709,6 +734,7 @@ async function processNode(pk, context) {
       }
     };
 
+    // 填 ipwho.is 入口信息：大陆填省市运营商，非大陆区分直连 / yuan 国家名 / 统一"境外"。
     const applyIpWhoEntry = (inip) => {
       const inCountry = inip.country || "";
       let inCity = inip.city || "";
@@ -728,11 +754,9 @@ async function processNode(pk, context) {
           const ispText = inip.isp;
           const cleanIsp = ispText.replace(/中国/g, "");
           if (flag) {
-            if (!Oispflag || Oispflag === "🅲") {
-              const icon = Object.prototype.hasOwnProperty.call(ISP_ICONS, cleanIsp) ? ISP_ICONS[cleanIsp] : "";
-              Oispflag = icon || Oispflag || "🅲";
-            }
-          } else if (!Oisp || Oisp === "企业") {
+            const icon = Object.prototype.hasOwnProperty.call(ISP_ICONS, cleanIsp) ? ISP_ICONS[cleanIsp] : "";
+            Oispflag = icon || "🅲";
+          } else {
             Oisp = /电信|联通|移动|广电/.test(ispText) ? cleanIsp : "企业";
           }
         }
@@ -748,16 +772,17 @@ async function processNode(pk, context) {
       }
     };
 
+    // 入口 IP 等于落地 IP 即直连，直连不再查 SPEC/ipwho.is。
     const btip = doLanding ? outips !== inServerKey : true;
     const isDirect = doLanding && !btip && !xy;
 
     if (isDirect) {
-      // 入口 IP 与落地 IP 相同即直连，无需再查 SPEC/INIA
       if (flag) Oispflag = "🆉";
       if (sheng || city || iisp) zhi = "直连";
       if (inflag) iflag = getflag(outu);
     } else if (xy || iisp || city || sheng || inflag || yuan) {
       if (isValidIPv4(inServer)) {
+        // IPv4 先查 speedtest，非 CN 再用 ipwho.is；两者失败都只记 debug 不删节点。
         let spec = null;
         try { spec = await querySpec(state, inServer); } catch (error) { delog("SPEC未成功: " + (error && error.message)); }
         isCN = Boolean(spec && spec.countryCode === "CN");
@@ -776,7 +801,6 @@ async function processNode(pk, context) {
           try { applyIpWhoEntry(await queryEntry(state, inServer)); } catch (error) { delog("INIA未成功: " + (error && error.message)); }
         }
       } else {
-        // IPv6 或域名（DNS 未解出 IPv4）直接走 ipwho.is 查入口归属
         try { applyIpWhoEntry(await queryEntry(state, inServer)); } catch (error) { delog("入口查询未成功: " + (error && error.message)); }
       }
     }
@@ -793,6 +817,7 @@ async function processNode(pk, context) {
       if (rate !== null && Number.isFinite(rate) && rate > 0 && rate !== 1) nxx = XHFGF + rate + "X";
     }
 
+    // 拼接顺序：入口图标/省/市/运营商/前缀 → fgf → 落地旗/地名/游戏/倍率/落地ISP；xy 末尾再接原名。
     const entryEnabled = Boolean(iisp || city || sheng || xy || inflag);
     if (!entryEnabled) Oispflag = "";
     const joinSeparator = entryEnabled ? FGF : "";
@@ -805,7 +830,7 @@ async function processNode(pk, context) {
     if (dns && (isValidIPv4(inServer) || isValidIPv6(inServer))) pk.server = inServer;
     pk.name = inflag && iflag ? iflag + overName : overName;
     if (landingOk) {
-      pk.qc = JSON.stringify([inQcip || inServerKey, outips]);
+      pk.qc = JSON.stringify([inQcip || inServerKey, outips]); // 临时去重键，返回前由外层删除
       recordLanding(outips);
     }
     return true;
@@ -819,7 +844,7 @@ async function processNode(pk, context) {
 
 
 // ===== operator.js =====
-// 主流程：安全通知与存储隔离 → 缓存预扫描 → 滚动并发 → 去重/编号 → 单次落盘缓存。
+// 主流程：缓存预扫描 → 滚动并发处理 → 剔除/去重 → 编号去重名 → 统一落盘。
 function safeNotify(...parts) {
   try { if (typeof $.notify === "function") $.notify(...parts); } catch {}
 }
@@ -876,6 +901,7 @@ async function operator(e = [], targetPlatform, env) {
     klog(`设定api超时: ${zhTime(state.timeout)}`);
     klog(`有缓api超时: ${zhTime(state.cd)}`);
 
+    // 统计落地缓存命中数与最早过期时间；命中过半（onen=true）时改用 cd 超时（若 cd>=1）且不发开始/进度通知。
     let expiryNotice = "", expirySummary = "";
     let cachedCount = 0;
     const cachedRemainingList = [];
@@ -916,6 +942,7 @@ async function operator(e = [], targetPlatform, env) {
       landingIpCount++;
     };
 
+    // 滚动并发：起 min(bs, 节点数) 个 worker 共享 nextIndex 游标（自增在 await 前同步完成，不会重复领任务），完成一个补一个。
     const worker = async () => {
       while (nextIndex < originalNodes.length) {
         const pk = originalNodes[nextIndex++];
@@ -931,9 +958,17 @@ async function operator(e = [], targetPlatform, env) {
     const workerCount = Math.min(bs, originalNodes.length);
     await Promise.all(Array.from({ length: workerCount }, () => worker()));
 
-    e = xy ? originalNodes : dedupNodes(originalNodes);
+    const failedLandingCount = ein - namedCount;
+    // xy 不剔除不去重；非 xy 触发 <15% 护栏时不按查不到剔除（无 qc 的保留原名，有 qc 的仍去重）；其余只留命名成功节点并去重。
+    const guardTripped = !xy && doLanding && ein >= 10 && (namedCount / ein) < 0.15;
+    if (!xy) {
+      if (guardTripped) e = dedupNodes(originalNodes);
+      else e = dedupNodes(originalNodes.filter((node) => namedNodesSet.has(node)));
+    }
     const eout = e.length;
+    const removedLandingFailCount = (!xy && !guardTripped) ? failedLandingCount : 0;
 
+    // Surge 下全部节点落地 IP 相同：多半是 Sub-Store 不支持指定节点发请求（全从本机出去了），提示后提前返回。
     if (eout > 3 && isSurge && doLanding && landingIpCount === ein && allLandingSame) {
       klog("未使用带指定节点功能的 SubStore, 或所有节点落地IP相同");
       if (!offtz) {
@@ -947,7 +982,7 @@ async function operator(e = [], targetPlatform, env) {
       return jxh(removeqc(e), numone);
     }
 
-    // 只对成功命名的节点编号；保留原名的回退节点名称逐字不变，整体节点顺序保持原样
+    // 成功节点编号；未成功节点（xy 或护栏下）保留原名，撞名时追加序号保证唯一。
     const namedList = e.filter((node) => namedNodesSet.has(node));
     const numberedNames = buildNumberedNames(namedList, numone);
     const nameByNode = new Map();
@@ -959,7 +994,6 @@ async function operator(e = [], targetPlatform, env) {
       if (namedNodesSet.has(node)) {
         copy.name = nameByNode.get(node);
       } else {
-        // 回退节点不冲突时逐字保留原名；若原名与已有输出撞名，仅对撞名项加序号保证 Loon 内名称唯一
         let candidate = node.name;
         let suffixNum = 1;
         while (usedNames.has(candidate)) {
@@ -972,11 +1006,13 @@ async function operator(e = [], targetPlatform, env) {
     });
 
     const timeDiff = Date.now() - startTime;
-    const keptCount = ein - namedCount;
+    const dedupRemovedCount = (ein - removedLandingFailCount) - eout;
 
     if (state.apiRead > 0) klog(`读取api缓存: ${state.apiRead} 个`);
     if (state.apiWrite > 0) klog(`写入api缓存: ${state.apiWrite} 个`);
-    klog(`命名成功: ${namedCount} 个, 保留原名: ${keptCount} 个, 输出: ${eout} 个`);
+    klog(`落地命名: ${namedCount} 个, 剔除未查到: ${removedLandingFailCount} 个, 去重减少: ${dedupRemovedCount} 个, 输出: ${eout} 个`);
+    if (guardTripped) klog(`防误删护栏触发: 本轮落地成功率仅 ${Math.round((namedCount / ein) * 100)}% (<15%)，判定接口异常，保留原名未剔除`);
+    if (state.rl429Count > 0) klog(`429限流兜底: 触发 ${state.rl429Count} 次, 备用源补查成功 ${state.rlRescuedCount} 个`);
     klog("缓存命中状态: " + (state.onen ? "过半" : "未过半") + (expirySummary ? "，" + expirySummary : ""));
     klog(`此方法总用时: ${zhTime(timeDiff)}\n----节点处理器----\n`);
 
@@ -984,9 +1020,11 @@ async function operator(e = [], targetPlatform, env) {
     if (state.apiWrite > 0) parts.push(`写入缓存:${state.apiWrite}, `);
     if (state.apiRead > 0) parts.push(`读取缓存:${state.apiRead}, `);
     if (expiryNotice) parts.push(expiryNotice);
-    parts.push(`命名${namedCount}个`);
-    if (keptCount > 0) parts.push(`、保留原名${keptCount}个`);
-    if (eout !== ein) parts.push(`、去重后剩${eout}个`);
+    parts.push(`输出${eout}个`);
+    if (removedLandingFailCount > 0) parts.push(`、剔除查不到${removedLandingFailCount}个`);
+    if (dedupRemovedCount > 0) parts.push(`、去重${dedupRemovedCount}个`);
+    if (guardTripped) parts.push(`、接口异常保护未剔除`);
+    if (state.rlRescuedCount > 0) parts.push(`、429补回${state.rlRescuedCount}个`);
     parts.push(`，用时:${zhTime(timeDiff)}`);
     if (!offtz) safeNotify(`${subcoll}${tzname} 共${ein}个节点`, "", parts.join(""));
     return e;

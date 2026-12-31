@@ -1,4 +1,4 @@
-// 常量、参数解析与校验、UTF-8 MD5、IP 规范化与每次运行独立的状态。
+// 常量、参数解析、MD5、IP 规范化与单轮运行状态。
 const $ = $substore;
 const args = $arguments || {};
 const { isLoon, isSurge } = $substore.env || {};
@@ -6,18 +6,19 @@ const TARGET = isLoon ? "Loon" : isSurge ? "Surge" : undefined;
 
 const IPWHO_URL = "https://ipwho.is/";
 const SPEEDTEST_URL = "https://api-v3.speedtest.cn/ip?ip=";
-const IP_API_LANDING_URL = "http://ip-api.com/json/?lang=zh-CN&fields=status,query,country,countryCode,city,regionName,isp";
+const IP_API_LANDING_URL = "http://ip-api.com/json/?lang=zh-CN&fields=status,query,country,countryCode,city,isp";
+const CF_TRACE_URL = "https://www.cloudflare.com/cdn-cgi/trace";
 const ALI_DNS = ["223.5.5.5", "223.6.6.6"];
 
 const DEFAULT_TIMEOUT_MS = 5000;
 const DEFAULT_CONCURRENCY = 10;
 const MAX_CONCURRENCY = 100;
-const MAX_TIMER_MS = 2147483647;
-// 落地失败短期负缓存 10 分钟：防止不可达节点每次刷新都拖满超时；到期自动重试，不受 h/min 影响。
-const LANDING_NEG_TTL_MS = 6e5;
+const MAX_TIMER_MS = 2147483647; // setTimeout 最大安全毫秒数（2^31-1），超过会溢出立刻触发
+const LANDING_NEG_TTL_MS = 6e5; // 落地失败负缓存固定 10 分钟，不受 h/min 影响
 
 const ISP_ICONS = { 电信: "🅳", 联通: "🅻", 移动: "🆈", 广电: "🅶" };
 const GAME_PATTERN = /game|游戏/i;
+// 倍率匹配顺序："倍率2" → "2倍" → 独立 "x2"（排除 x100M 等单位写法）→ "2x"。
 const RATE_PATTERNS = [
   /倍率\s*(\d+(?:\.\d+)?)/,
   /(\d+(?:\.\d+)?)\s*倍/,
@@ -34,7 +35,7 @@ function toBool(value) {
   return value === true || value === "true" || value === 1 || value === "1";
 }
 
-// 链接参数里无值写法（如 fgf=）会被官方解析成布尔 true：字符串参数遇 true 视为空字符串。
+// 链接里 fgf= 会被官方解析成布尔 true：字符串参数遇 true 视为空字符串。
 function toStringParam(value, fallback) {
   if (value === undefined || value === null) return fallback;
   if (typeof value === "boolean") return "";
@@ -42,6 +43,7 @@ function toStringParam(value, fallback) {
 }
 
 function toFiniteNumber(value) {
+  // 排除布尔与空串，避免 Number(false)=0 被当成 0ms 超时
   if (value === null || value === undefined || value === "" || typeof value === "boolean") return NaN;
   return Number(value);
 }
@@ -82,6 +84,7 @@ function readConcurrency(value) {
   return integer;
 }
 
+// FGF=fgf 分隔符，XHFGF=sn 序号分隔符，FIRST_NAME=name 前缀，numone=snone，dns=dnsjx。
 const FGF = toStringParam(args.fgf, " ");
 const XHFGF = toStringParam(args.sn, " ");
 const FIRST_NAME = toStringParam(args.name, "");
@@ -95,7 +98,7 @@ const hourRaw = toStringParam(args.h, "");
 const minMs = readDurationMs(minRaw, 6e4, "min");
 const hourMs = readDurationMs(hourRaw, 36e5, "h");
 if (minRaw !== "" && hourRaw !== "") paramWarnings.push("h 与 min 同时传入，优先使用 min（若 min 无效则使用 h）");
-// 仅在用户显式传入合法 h/min 时指定 TTL；否则传 undefined 让官方 set 使用官方设置。
+// 仅在显式传入合法 h/min 时指定 TTL，否则传 undefined 让官方 set 用官方默认。
 const customCacheTtlMs = minMs !== null ? minMs : (hourMs !== null ? hourMs : null);
 
 const INITIAL_CD = readBoundedNumber(args.cd, 0, 0, MAX_TIMER_MS, "cd");
@@ -106,8 +109,8 @@ function hasScriptCache() {
   return typeof scriptResourceCache !== "undefined" && scriptResourceCache !== null;
 }
 
-// 每次 operator 调用独立的状态与缓存 Map，避免跨次/并发调用互相污染。
 function createRunState() {
+  // 顶包 this：resourceCache 指向官方真实缓存表，_persist 换成空函数，实现只写内存、结束统一落盘一次。
   const batchCacheThis = { _persist() {} };
   Object.defineProperty(batchCacheThis, "resourceCache", {
     get() { return hasScriptCache() ? scriptResourceCache.resourceCache : undefined; },
@@ -115,7 +118,7 @@ function createRunState() {
   return {
     cd: INITIAL_CD,
     timeout: INITIAL_TIMEOUT,
-    onen: false,
+    onen: false, // 落地缓存是否命中过半
     apiRead: 0,
     apiWrite: 0,
     cacheDirty: false,
@@ -123,6 +126,8 @@ function createRunState() {
     batchCacheThis,
     landingCache: new Map(),
     negLandingMem: new Set(),
+    rl429Count: 0,
+    rlRescuedCount: 0,
     aliCache: new Map(),
     specCache: new Map(),
     entryCache: new Map(),
@@ -136,6 +141,7 @@ function utf8ToBinaryString(text) {
   if (typeof TextEncoder !== "undefined") {
     const bytes = new TextEncoder().encode(str);
     let out = "";
+    // 分 8192 字节一块转，防止 fromCharCode 参数过多栈溢出
     for (let i = 0; i < bytes.length; i += 8192) {
       out += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
     }
@@ -156,7 +162,7 @@ function utf8ToBinaryString(text) {
   return out;
 }
 
-// 原 MD5 按 charCode & 255 取字节，先转 UTF-8 字节串即可避免非 ASCII 截断碰撞；纯 ASCII 哈希保持不变。
+// 先转 UTF-8 字节串再算 MD5，避免中文按 charCode&255 截断碰撞；纯 ASCII 结果不变。
 function md5Utf8(text) {
   return MD5(utf8ToBinaryString(text));
 }
@@ -175,6 +181,7 @@ function delog(...parts) {
 }
 
 function withTimeout(promise, ms, label) {
+  // 只让 Promise 超时 reject，不能断开底层网络（断连靠 options.timeout）
   let timer;
   return new Promise((resolve, reject) => {
     timer = setTimeout(() => reject(new Error(label)), ms);
@@ -191,6 +198,7 @@ function isValidIPv4(value) {
   return parts.length === 4 && parts.every((part) => /^\d{1,3}$/.test(part) && Number(part) <= 255);
 }
 
+// IPv6 展开为 8 个整数（兼容 []、%网卡、::、尾嵌 IPv4），非法返回 null。
 function parseIPv6Groups(value) {
   if (typeof value !== "string") return null;
   let text = value.trim();
@@ -242,6 +250,7 @@ function canonicalIpOrLower(value) {
   return ip || (typeof value === "string" ? value.trim().toLowerCase() : "");
 }
 
+// 排除 name 等易变字段：否则脚本改完节点名后，下一轮缓存键全变、缓存全失效。
 const VOLATILE_NODE_FIELDS = new Set([
   "name", "id", "subName", "_subName", "_subDisplayName", "_collectionName", "_collectionDisplayName",
   "qc", "keyrk", "keyoutld", "keyinsp", "keyinipapi", "_origIdx",
@@ -256,6 +265,7 @@ function stableSerialize(value) {
   return JSON.stringify(value);
 }
 
+// 落地缓存键前缀 ld3- 用于与旧版缓存隔离。
 function getLandingKey(state, node) {
   let key = state.landingKeyCache.get(node);
   if (key === undefined) {
