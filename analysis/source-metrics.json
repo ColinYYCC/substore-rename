@@ -1,0 +1,102 @@
+{
+  "baseline": {
+    "file": {
+      "lines": 509,
+      "bytes": 33153,
+      "nonEmptyLines": 488,
+      "commentLines": 7,
+      "maxLineLength": 3832,
+      "linesOver300Chars": 7,
+      "linesOver160Chars": 14
+    },
+    "logicOnlyWithoutMd5": {
+      "lines": 310,
+      "bytes": 20496,
+      "nonEmptyLines": 301,
+      "commentLines": 5,
+      "maxLineLength": 1374,
+      "linesOver300Chars": 6,
+      "linesOver160Chars": 11
+    },
+    "duplicateRequestTemplates": 4,
+    "deadRetryBranches": 4
+  },
+  "candidate": {
+    "file": {
+      "lines": 876,
+      "bytes": 34336,
+      "nonEmptyLines": 798,
+      "commentLines": 33,
+      "maxLineLength": 3557,
+      "linesOver300Chars": 1,
+      "linesOver160Chars": 3
+    },
+    "fileWithoutMd5": {
+      "lines": 875,
+      "bytes": 30778,
+      "nonEmptyLines": 797,
+      "commentLines": 33,
+      "maxLineLength": 240,
+      "linesOver300Chars": 0,
+      "linesOver160Chars": 2
+    },
+    "logicOnly": {
+      "lines": 663,
+      "bytes": 21582,
+      "nonEmptyLines": 604,
+      "commentLines": 24,
+      "maxLineLength": 122,
+      "linesOver300Chars": 0,
+      "linesOver160Chars": 0
+    },
+    "duplicateRequestTemplates": 1,
+    "deadRetryBranches": 0
+  },
+  "sourceChunks": {
+    "md5.js": {
+      "lines": 2,
+      "bytes": 3668,
+      "nonEmptyLines": 2,
+      "commentLines": 1,
+      "maxLineLength": 3557,
+      "linesOver300Chars": 1,
+      "linesOver160Chars": 1
+    },
+    "runtime.js": {
+      "lines": 262,
+      "bytes": 7142,
+      "nonEmptyLines": 238,
+      "commentLines": 3,
+      "maxLineLength": 108,
+      "linesOver300Chars": 0,
+      "linesOver160Chars": 0
+    },
+    "naming.js": {
+      "lines": 74,
+      "bytes": 2186,
+      "nonEmptyLines": 69,
+      "commentLines": 4,
+      "maxLineLength": 105,
+      "linesOver300Chars": 0,
+      "linesOver160Chars": 0
+    },
+    "node-processor.js": {
+      "lines": 162,
+      "bytes": 6238,
+      "nonEmptyLines": 150,
+      "commentLines": 12,
+      "maxLineLength": 113,
+      "linesOver300Chars": 0,
+      "linesOver160Chars": 0
+    },
+    "operator.js": {
+      "lines": 162,
+      "bytes": 6010,
+      "nonEmptyLines": 147,
+      "commentLines": 5,
+      "maxLineLength": 122,
+      "linesOver300Chars": 0,
+      "linesOver160Chars": 0
+    }
+  }
+}

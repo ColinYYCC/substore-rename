@@ -1,0 +1,1086 @@
+[
+  {
+    "id": "lat-ipv4-domain-foreign",
+    "variant": "baseline",
+    "scenario": "ipv4-domain-foreign",
+    "n": 100,
+    "args": {
+      "bs": 10
+    },
+    "latency": {
+      "ali": 20,
+      "landing": 120,
+      "spec": 40,
+      "inia": 60
+    },
+    "warm": null,
+    "reps": [
+      {
+        "durationMs": 2444.65,
+        "peakHeapDeltaMB": 2.254,
+        "retainedHeapDeltaMB": 0.972,
+        "calls": {
+          "ali": 100,
+          "landing": 100,
+          "spec": 100,
+          "inia": 100
+        },
+        "resultCount": 100,
+        "logCount": 108
+      },
+      {
+        "durationMs": 2425.87,
+        "peakHeapDeltaMB": 1.923,
+        "retainedHeapDeltaMB": 0.609,
+        "calls": {
+          "ali": 100,
+          "landing": 100,
+          "spec": 100,
+          "inia": 100
+        },
+        "resultCount": 100,
+        "logCount": 108
+      },
+      {
+        "durationMs": 2423.97,
+        "peakHeapDeltaMB": 1.92,
+        "retainedHeapDeltaMB": 0.593,
+        "calls": {
+          "ali": 100,
+          "landing": 100,
+          "spec": 100,
+          "inia": 100
+        },
+        "resultCount": 100,
+        "logCount": 108
+      }
+    ],
+    "medianDurationMs": 2425.87,
+    "medianPeakHeapDeltaMB": 1.923,
+    "medianRetainedHeapDeltaMB": 0.609
+  },
+  {
+    "id": "lat-ipv4-domain-foreign",
+    "variant": "candidate",
+    "scenario": "ipv4-domain-foreign",
+    "n": 100,
+    "args": {
+      "bs": 10
+    },
+    "latency": {
+      "ali": 20,
+      "landing": 120,
+      "spec": 40,
+      "inia": 60
+    },
+    "warm": null,
+    "reps": [
+      {
+        "durationMs": 2220.85,
+        "peakHeapDeltaMB": 2.208,
+        "retainedHeapDeltaMB": 0.933,
+        "calls": {
+          "ali": 100,
+          "landing": 100,
+          "spec": 100,
+          "inia": 100
+        },
+        "resultCount": 100,
+        "logCount": 108
+      },
+      {
+        "durationMs": 2222.94,
+        "peakHeapDeltaMB": 1.917,
+        "retainedHeapDeltaMB": 0.616,
+        "calls": {
+          "ali": 100,
+          "landing": 100,
+          "spec": 100,
+          "inia": 100
+        },
+        "resultCount": 100,
+        "logCount": 108
+      },
+      {
+        "durationMs": 2231.01,
+        "peakHeapDeltaMB": 1.945,
+        "retainedHeapDeltaMB": 0.586,
+        "calls": {
+          "ali": 100,
+          "landing": 100,
+          "spec": 100,
+          "inia": 100
+        },
+        "resultCount": 100,
+        "logCount": 108
+      }
+    ],
+    "medianDurationMs": 2222.94,
+    "medianPeakHeapDeltaMB": 1.945,
+    "medianRetainedHeapDeltaMB": 0.616
+  },
+  {
+    "id": "lat-ipv4-domain-cn",
+    "variant": "baseline",
+    "scenario": "ipv4-domain-cn",
+    "n": 100,
+    "args": {
+      "bs": 10
+    },
+    "latency": {
+      "ali": 20,
+      "landing": 120,
+      "spec": 40,
+      "inia": 60
+    },
+    "warm": null,
+    "reps": [
+      {
+        "durationMs": 1827.03,
+        "peakHeapDeltaMB": 2.211,
+        "retainedHeapDeltaMB": 0.836,
+        "calls": {
+          "ali": 100,
+          "landing": 100,
+          "spec": 100,
+          "inia": 0
+        },
+        "resultCount": 100,
+        "logCount": 108
+      },
+      {
+        "durationMs": 1824.01,
+        "peakHeapDeltaMB": 1.952,
+        "retainedHeapDeltaMB": 0.491,
+        "calls": {
+          "ali": 100,
+          "landing": 100,
+          "spec": 100,
+          "inia": 0
+        },
+        "resultCount": 100,
+        "logCount": 108
+      },
+      {
+        "durationMs": 1831.08,
+        "peakHeapDeltaMB": 1.878,
+        "retainedHeapDeltaMB": 0.481,
+        "calls": {
+          "ali": 100,
+          "landing": 100,
+          "spec": 100,
+          "inia": 0
+        },
+        "resultCount": 100,
+        "logCount": 108
+      }
+    ],
+    "medianDurationMs": 1827.03,
+    "medianPeakHeapDeltaMB": 1.952,
+    "medianRetainedHeapDeltaMB": 0.491
+  },
+  {
+    "id": "lat-ipv4-domain-cn",
+    "variant": "candidate",
+    "scenario": "ipv4-domain-cn",
+    "n": 100,
+    "args": {
+      "bs": 10
+    },
+    "latency": {
+      "ali": 20,
+      "landing": 120,
+      "spec": 40,
+      "inia": 60
+    },
+    "warm": null,
+    "reps": [
+      {
+        "durationMs": 1624.09,
+        "peakHeapDeltaMB": 2.168,
+        "retainedHeapDeltaMB": 0.796,
+        "calls": {
+          "ali": 100,
+          "landing": 100,
+          "spec": 100,
+          "inia": 0
+        },
+        "resultCount": 100,
+        "logCount": 108
+      },
+      {
+        "durationMs": 1623.95,
+        "peakHeapDeltaMB": 1.991,
+        "retainedHeapDeltaMB": 0.5,
+        "calls": {
+          "ali": 100,
+          "landing": 100,
+          "spec": 100,
+          "inia": 0
+        },
+        "resultCount": 100,
+        "logCount": 108
+      },
+      {
+        "durationMs": 1625.55,
+        "peakHeapDeltaMB": 1.915,
+        "retainedHeapDeltaMB": 0.472,
+        "calls": {
+          "ali": 100,
+          "landing": 100,
+          "spec": 100,
+          "inia": 0
+        },
+        "resultCount": 100,
+        "logCount": 108
+      }
+    ],
+    "medianDurationMs": 1624.09,
+    "medianPeakHeapDeltaMB": 1.991,
+    "medianRetainedHeapDeltaMB": 0.5
+  },
+  {
+    "id": "lat-ipv6-ip-foreign",
+    "variant": "baseline",
+    "scenario": "ipv6-ip-foreign",
+    "n": 100,
+    "args": {
+      "bs": 10
+    },
+    "latency": {
+      "ali": 20,
+      "landing": 120,
+      "spec": 40,
+      "inia": 60
+    },
+    "warm": null,
+    "reps": [
+      {
+        "durationMs": 2226.08,
+        "peakHeapDeltaMB": 2.227,
+        "retainedHeapDeltaMB": 0.914,
+        "calls": {
+          "ali": 0,
+          "landing": 100,
+          "spec": 100,
+          "inia": 100
+        },
+        "resultCount": 100,
+        "logCount": 108
+      },
+      {
+        "durationMs": 2230.59,
+        "peakHeapDeltaMB": 1.962,
+        "retainedHeapDeltaMB": 0.558,
+        "calls": {
+          "ali": 0,
+          "landing": 100,
+          "spec": 100,
+          "inia": 100
+        },
+        "resultCount": 100,
+        "logCount": 108
+      },
+      {
+        "durationMs": 2237.82,
+        "peakHeapDeltaMB": 1.938,
+        "retainedHeapDeltaMB": 0.551,
+        "calls": {
+          "ali": 0,
+          "landing": 100,
+          "spec": 100,
+          "inia": 100
+        },
+        "resultCount": 100,
+        "logCount": 108
+      }
+    ],
+    "medianDurationMs": 2230.59,
+    "medianPeakHeapDeltaMB": 1.962,
+    "medianRetainedHeapDeltaMB": 0.558
+  },
+  {
+    "id": "lat-ipv6-ip-foreign",
+    "variant": "candidate",
+    "scenario": "ipv6-ip-foreign",
+    "n": 100,
+    "args": {
+      "bs": 10
+    },
+    "latency": {
+      "ali": 20,
+      "landing": 120,
+      "spec": 40,
+      "inia": 60
+    },
+    "warm": null,
+    "reps": [
+      {
+        "durationMs": 1827.49,
+        "peakHeapDeltaMB": 2.253,
+        "retainedHeapDeltaMB": 0.931,
+        "calls": {
+          "ali": 0,
+          "landing": 100,
+          "spec": 100,
+          "inia": 100
+        },
+        "resultCount": 100,
+        "logCount": 108
+      },
+      {
+        "durationMs": 1825.07,
+        "peakHeapDeltaMB": 1.922,
+        "retainedHeapDeltaMB": 0.604,
+        "calls": {
+          "ali": 0,
+          "landing": 100,
+          "spec": 100,
+          "inia": 100
+        },
+        "resultCount": 100,
+        "logCount": 108
+      },
+      {
+        "durationMs": 1826.66,
+        "peakHeapDeltaMB": 1.969,
+        "retainedHeapDeltaMB": 0.594,
+        "calls": {
+          "ali": 0,
+          "landing": 100,
+          "spec": 100,
+          "inia": 100
+        },
+        "resultCount": 100,
+        "logCount": 108
+      }
+    ],
+    "medianDurationMs": 1826.66,
+    "medianPeakHeapDeltaMB": 1.969,
+    "medianRetainedHeapDeltaMB": 0.604
+  },
+  {
+    "id": "lat-ipv6-domain-foreign",
+    "variant": "baseline",
+    "scenario": "ipv6-domain-foreign",
+    "n": 100,
+    "args": {
+      "bs": 10
+    },
+    "latency": {
+      "ali": 20,
+      "landing": 120,
+      "spec": 40,
+      "inia": 60
+    },
+    "warm": null,
+    "reps": [
+      {
+        "durationMs": 2436.44,
+        "peakHeapDeltaMB": 2.233,
+        "retainedHeapDeltaMB": 0.977,
+        "calls": {
+          "ali": 100,
+          "landing": 100,
+          "spec": 100,
+          "inia": 100
+        },
+        "resultCount": 100,
+        "logCount": 108
+      },
+      {
+        "durationMs": 2430.5,
+        "peakHeapDeltaMB": 1.983,
+        "retainedHeapDeltaMB": 0.649,
+        "calls": {
+          "ali": 100,
+          "landing": 100,
+          "spec": 100,
+          "inia": 100
+        },
+        "resultCount": 100,
+        "logCount": 108
+      },
+      {
+        "durationMs": 2435.58,
+        "peakHeapDeltaMB": 1.951,
+        "retainedHeapDeltaMB": 0.62,
+        "calls": {
+          "ali": 100,
+          "landing": 100,
+          "spec": 100,
+          "inia": 100
+        },
+        "resultCount": 100,
+        "logCount": 108
+      }
+    ],
+    "medianDurationMs": 2435.58,
+    "medianPeakHeapDeltaMB": 1.983,
+    "medianRetainedHeapDeltaMB": 0.649
+  },
+  {
+    "id": "lat-ipv6-domain-foreign",
+    "variant": "candidate",
+    "scenario": "ipv6-domain-foreign",
+    "n": 100,
+    "args": {
+      "bs": 10
+    },
+    "latency": {
+      "ali": 20,
+      "landing": 120,
+      "spec": 40,
+      "inia": 60
+    },
+    "warm": null,
+    "reps": [
+      {
+        "durationMs": 1833.96,
+        "peakHeapDeltaMB": 2.541,
+        "retainedHeapDeltaMB": 0.959,
+        "calls": {
+          "ali": 100,
+          "landing": 100,
+          "spec": 100,
+          "inia": 100
+        },
+        "resultCount": 100,
+        "logCount": 108
+      },
+      {
+        "durationMs": 1830.02,
+        "peakHeapDeltaMB": 1.952,
+        "retainedHeapDeltaMB": 0.638,
+        "calls": {
+          "ali": 100,
+          "landing": 100,
+          "spec": 100,
+          "inia": 100
+        },
+        "resultCount": 100,
+        "logCount": 108
+      },
+      {
+        "durationMs": 1839.8,
+        "peakHeapDeltaMB": 1.857,
+        "retainedHeapDeltaMB": 0.619,
+        "calls": {
+          "ali": 100,
+          "landing": 100,
+          "spec": 100,
+          "inia": 100
+        },
+        "resultCount": 100,
+        "logCount": 108
+      }
+    ],
+    "medianDurationMs": 1833.96,
+    "medianPeakHeapDeltaMB": 1.952,
+    "medianRetainedHeapDeltaMB": 0.638
+  },
+  {
+    "id": "lat-ipv4-ip-foreign",
+    "variant": "baseline",
+    "scenario": "ipv4-ip-foreign",
+    "n": 100,
+    "args": {
+      "bs": 10
+    },
+    "latency": {
+      "ali": 20,
+      "landing": 120,
+      "spec": 40,
+      "inia": 60
+    },
+    "warm": null,
+    "reps": [
+      {
+        "durationMs": 2239.05,
+        "peakHeapDeltaMB": 2.537,
+        "retainedHeapDeltaMB": 0.855,
+        "calls": {
+          "ali": 0,
+          "landing": 100,
+          "spec": 100,
+          "inia": 100
+        },
+        "resultCount": 100,
+        "logCount": 108
+      },
+      {
+        "durationMs": 2231.91,
+        "peakHeapDeltaMB": 1.955,
+        "retainedHeapDeltaMB": 0.533,
+        "calls": {
+          "ali": 0,
+          "landing": 100,
+          "spec": 100,
+          "inia": 100
+        },
+        "resultCount": 100,
+        "logCount": 108
+      },
+      {
+        "durationMs": 2229.18,
+        "peakHeapDeltaMB": 1.923,
+        "retainedHeapDeltaMB": 0.525,
+        "calls": {
+          "ali": 0,
+          "landing": 100,
+          "spec": 100,
+          "inia": 100
+        },
+        "resultCount": 100,
+        "logCount": 108
+      }
+    ],
+    "medianDurationMs": 2231.91,
+    "medianPeakHeapDeltaMB": 1.955,
+    "medianRetainedHeapDeltaMB": 0.533
+  },
+  {
+    "id": "lat-ipv4-ip-foreign",
+    "variant": "candidate",
+    "scenario": "ipv4-ip-foreign",
+    "n": 100,
+    "args": {
+      "bs": 10
+    },
+    "latency": {
+      "ali": 20,
+      "landing": 120,
+      "spec": 40,
+      "inia": 60
+    },
+    "warm": null,
+    "reps": [
+      {
+        "durationMs": 2243.25,
+        "peakHeapDeltaMB": 2.183,
+        "retainedHeapDeltaMB": 0.845,
+        "calls": {
+          "ali": 0,
+          "landing": 100,
+          "spec": 100,
+          "inia": 100
+        },
+        "resultCount": 100,
+        "logCount": 108
+      },
+      {
+        "durationMs": 2227.08,
+        "peakHeapDeltaMB": 1.953,
+        "retainedHeapDeltaMB": 0.533,
+        "calls": {
+          "ali": 0,
+          "landing": 100,
+          "spec": 100,
+          "inia": 100
+        },
+        "resultCount": 100,
+        "logCount": 108
+      },
+      {
+        "durationMs": 2226.37,
+        "peakHeapDeltaMB": 1.912,
+        "retainedHeapDeltaMB": 0.527,
+        "calls": {
+          "ali": 0,
+          "landing": 100,
+          "spec": 100,
+          "inia": 100
+        },
+        "resultCount": 100,
+        "logCount": 108
+      }
+    ],
+    "medianDurationMs": 2227.08,
+    "medianPeakHeapDeltaMB": 1.953,
+    "medianRetainedHeapDeltaMB": 0.533
+  },
+  {
+    "id": "lat-default-bs-direct",
+    "variant": "baseline",
+    "scenario": "direct-ip",
+    "n": 100,
+    "args": {},
+    "latency": {
+      "ali": 20,
+      "landing": 120,
+      "spec": 40,
+      "inia": 60
+    },
+    "warm": null,
+    "reps": [
+      {
+        "durationMs": 1456.63,
+        "peakHeapDeltaMB": 1.901,
+        "retainedHeapDeltaMB": 0.634,
+        "calls": {
+          "ali": 0,
+          "landing": 100,
+          "spec": 0,
+          "inia": 0
+        },
+        "resultCount": 100,
+        "logCount": 108
+      },
+      {
+        "durationMs": 1453.09,
+        "peakHeapDeltaMB": 1.588,
+        "retainedHeapDeltaMB": 0.333,
+        "calls": {
+          "ali": 0,
+          "landing": 100,
+          "spec": 0,
+          "inia": 0
+        },
+        "resultCount": 100,
+        "logCount": 108
+      },
+      {
+        "durationMs": 1455.59,
+        "peakHeapDeltaMB": 1.59,
+        "retainedHeapDeltaMB": 0.35,
+        "calls": {
+          "ali": 0,
+          "landing": 100,
+          "spec": 0,
+          "inia": 0
+        },
+        "resultCount": 100,
+        "logCount": 108
+      }
+    ],
+    "medianDurationMs": 1455.59,
+    "medianPeakHeapDeltaMB": 1.59,
+    "medianRetainedHeapDeltaMB": 0.35
+  },
+  {
+    "id": "lat-default-bs-direct",
+    "variant": "candidate",
+    "scenario": "direct-ip",
+    "n": 100,
+    "args": {},
+    "latency": {
+      "ali": 20,
+      "landing": 120,
+      "spec": 40,
+      "inia": 60
+    },
+    "warm": null,
+    "reps": [
+      {
+        "durationMs": 1210.56,
+        "peakHeapDeltaMB": 2.023,
+        "retainedHeapDeltaMB": 0.622,
+        "calls": {
+          "ali": 0,
+          "landing": 100,
+          "spec": 0,
+          "inia": 0
+        },
+        "resultCount": 100,
+        "logCount": 108
+      },
+      {
+        "durationMs": 1212.93,
+        "peakHeapDeltaMB": 1.833,
+        "retainedHeapDeltaMB": 0.341,
+        "calls": {
+          "ali": 0,
+          "landing": 100,
+          "spec": 0,
+          "inia": 0
+        },
+        "resultCount": 100,
+        "logCount": 108
+      },
+      {
+        "durationMs": 1214.54,
+        "peakHeapDeltaMB": 1.806,
+        "retainedHeapDeltaMB": 0.36,
+        "calls": {
+          "ali": 0,
+          "landing": 100,
+          "spec": 0,
+          "inia": 0
+        },
+        "resultCount": 100,
+        "logCount": 108
+      }
+    ],
+    "medianDurationMs": 1212.93,
+    "medianPeakHeapDeltaMB": 1.833,
+    "medianRetainedHeapDeltaMB": 0.36
+  },
+  {
+    "id": "cpu-ipv4-ip-foreign",
+    "variant": "baseline",
+    "scenario": "ipv4-ip-foreign",
+    "n": 2000,
+    "args": {
+      "bs": 10,
+      "offtz": true
+    },
+    "latency": {},
+    "warm": null,
+    "reps": [
+      {
+        "durationMs": 1039.36,
+        "peakHeapDeltaMB": 11.135,
+        "retainedHeapDeltaMB": 5.61,
+        "calls": {
+          "ali": 0,
+          "landing": 2000,
+          "spec": 2000,
+          "inia": 2000
+        },
+        "resultCount": 2000,
+        "logCount": 2008
+      },
+      {
+        "durationMs": 1033.5,
+        "peakHeapDeltaMB": 16.251,
+        "retainedHeapDeltaMB": 4.628,
+        "calls": {
+          "ali": 0,
+          "landing": 2000,
+          "spec": 2000,
+          "inia": 2000
+        },
+        "resultCount": 2000,
+        "logCount": 2008
+      },
+      {
+        "durationMs": 1051.08,
+        "peakHeapDeltaMB": 15.848,
+        "retainedHeapDeltaMB": 4.625,
+        "calls": {
+          "ali": 0,
+          "landing": 2000,
+          "spec": 2000,
+          "inia": 2000
+        },
+        "resultCount": 2000,
+        "logCount": 2008
+      }
+    ],
+    "medianDurationMs": 1039.36,
+    "medianPeakHeapDeltaMB": 15.848,
+    "medianRetainedHeapDeltaMB": 4.628
+  },
+  {
+    "id": "cpu-ipv4-ip-foreign",
+    "variant": "candidate",
+    "scenario": "ipv4-ip-foreign",
+    "n": 2000,
+    "args": {
+      "bs": 10,
+      "offtz": true
+    },
+    "latency": {},
+    "warm": null,
+    "reps": [
+      {
+        "durationMs": 1007.73,
+        "peakHeapDeltaMB": 11.131,
+        "retainedHeapDeltaMB": 5.676,
+        "calls": {
+          "ali": 0,
+          "landing": 2000,
+          "spec": 2000,
+          "inia": 2000
+        },
+        "resultCount": 2000,
+        "logCount": 2008
+      },
+      {
+        "durationMs": 1035.04,
+        "peakHeapDeltaMB": 16.253,
+        "retainedHeapDeltaMB": 4.625,
+        "calls": {
+          "ali": 0,
+          "landing": 2000,
+          "spec": 2000,
+          "inia": 2000
+        },
+        "resultCount": 2000,
+        "logCount": 2008
+      },
+      {
+        "durationMs": 1032.33,
+        "peakHeapDeltaMB": 15.591,
+        "retainedHeapDeltaMB": 4.629,
+        "calls": {
+          "ali": 0,
+          "landing": 2000,
+          "spec": 2000,
+          "inia": 2000
+        },
+        "resultCount": 2000,
+        "logCount": 2008
+      }
+    ],
+    "medianDurationMs": 1032.33,
+    "medianPeakHeapDeltaMB": 15.591,
+    "medianRetainedHeapDeltaMB": 4.629
+  },
+  {
+    "id": "cache-hit-ipv4-ip-foreign",
+    "variant": "baseline",
+    "scenario": "ipv4-ip-foreign",
+    "n": 2000,
+    "args": {
+      "bs": 10,
+      "offtz": true
+    },
+    "latency": {},
+    "warm": "done",
+    "reps": [
+      {
+        "durationMs": 172.85,
+        "peakHeapDeltaMB": 0,
+        "retainedHeapDeltaMB": 0.901,
+        "calls": {
+          "ali": 0,
+          "landing": 0,
+          "spec": 0,
+          "inia": 0
+        },
+        "resultCount": 2000,
+        "logCount": 2009
+      },
+      {
+        "durationMs": 165.78,
+        "peakHeapDeltaMB": 0,
+        "retainedHeapDeltaMB": 0.887,
+        "calls": {
+          "ali": 0,
+          "landing": 0,
+          "spec": 0,
+          "inia": 0
+        },
+        "resultCount": 2000,
+        "logCount": 2009
+      },
+      {
+        "durationMs": 166.05,
+        "peakHeapDeltaMB": 0,
+        "retainedHeapDeltaMB": 0.86,
+        "calls": {
+          "ali": 0,
+          "landing": 0,
+          "spec": 0,
+          "inia": 0
+        },
+        "resultCount": 2000,
+        "logCount": 2009
+      }
+    ],
+    "medianDurationMs": 166.05,
+    "medianPeakHeapDeltaMB": 0,
+    "medianRetainedHeapDeltaMB": 0.887
+  },
+  {
+    "id": "cache-hit-ipv4-ip-foreign",
+    "variant": "candidate",
+    "scenario": "ipv4-ip-foreign",
+    "n": 2000,
+    "args": {
+      "bs": 10,
+      "offtz": true
+    },
+    "latency": {},
+    "warm": "done",
+    "reps": [
+      {
+        "durationMs": 177.11,
+        "peakHeapDeltaMB": 0,
+        "retainedHeapDeltaMB": 0.904,
+        "calls": {
+          "ali": 0,
+          "landing": 0,
+          "spec": 0,
+          "inia": 0
+        },
+        "resultCount": 2000,
+        "logCount": 2009
+      },
+      {
+        "durationMs": 175.22,
+        "peakHeapDeltaMB": 0,
+        "retainedHeapDeltaMB": 0.904,
+        "calls": {
+          "ali": 0,
+          "landing": 0,
+          "spec": 0,
+          "inia": 0
+        },
+        "resultCount": 2000,
+        "logCount": 2009
+      },
+      {
+        "durationMs": 168.53,
+        "peakHeapDeltaMB": 0,
+        "retainedHeapDeltaMB": 0.902,
+        "calls": {
+          "ali": 0,
+          "landing": 0,
+          "spec": 0,
+          "inia": 0
+        },
+        "resultCount": 2000,
+        "logCount": 2009
+      }
+    ],
+    "medianDurationMs": 175.22,
+    "medianPeakHeapDeltaMB": 0,
+    "medianRetainedHeapDeltaMB": 0.904
+  },
+  {
+    "id": "tune-bs-5",
+    "variant": "candidate",
+    "scenario": "tune-ipv4-ip-foreign",
+    "n": 40,
+    "args": {
+      "bs": 5,
+      "offtz": true
+    },
+    "latency": {
+      "ali": 20,
+      "landing": 120,
+      "spec": 40,
+      "inia": 60
+    },
+    "warm": null,
+    "reps": [
+      {
+        "durationMs": 1784.36,
+        "peakHeapDeltaMB": 2.116,
+        "retainedHeapDeltaMB": 0.645,
+        "calls": {
+          "ali": 0,
+          "landing": 40,
+          "spec": 40,
+          "inia": 40
+        },
+        "resultCount": 40,
+        "logCount": 48
+      },
+      {
+        "durationMs": 1783.13,
+        "peakHeapDeltaMB": 1.822,
+        "retainedHeapDeltaMB": 0.349,
+        "calls": {
+          "ali": 0,
+          "landing": 40,
+          "spec": 40,
+          "inia": 40
+        },
+        "resultCount": 40,
+        "logCount": 48
+      }
+    ],
+    "medianDurationMs": 1783.74,
+    "medianPeakHeapDeltaMB": 1.969,
+    "medianRetainedHeapDeltaMB": 0.497
+  },
+  {
+    "id": "tune-bs-10",
+    "variant": "candidate",
+    "scenario": "tune-ipv4-ip-foreign",
+    "n": 40,
+    "args": {
+      "bs": 10,
+      "offtz": true
+    },
+    "latency": {
+      "ali": 20,
+      "landing": 120,
+      "spec": 40,
+      "inia": 60
+    },
+    "warm": null,
+    "reps": [
+      {
+        "durationMs": 894.9,
+        "peakHeapDeltaMB": 2.001,
+        "retainedHeapDeltaMB": 0.637,
+        "calls": {
+          "ali": 0,
+          "landing": 40,
+          "spec": 40,
+          "inia": 40
+        },
+        "resultCount": 40,
+        "logCount": 48
+      },
+      {
+        "durationMs": 891.57,
+        "peakHeapDeltaMB": 1.712,
+        "retainedHeapDeltaMB": 0.356,
+        "calls": {
+          "ali": 0,
+          "landing": 40,
+          "spec": 40,
+          "inia": 40
+        },
+        "resultCount": 40,
+        "logCount": 48
+      }
+    ],
+    "medianDurationMs": 893.24,
+    "medianPeakHeapDeltaMB": 1.857,
+    "medianRetainedHeapDeltaMB": 0.496
+  },
+  {
+    "id": "tune-bs-20",
+    "variant": "candidate",
+    "scenario": "tune-ipv4-ip-foreign",
+    "n": 40,
+    "args": {
+      "bs": 20,
+      "offtz": true
+    },
+    "latency": {
+      "ali": 20,
+      "landing": 120,
+      "spec": 40,
+      "inia": 60
+    },
+    "warm": null,
+    "reps": [
+      {
+        "durationMs": 451.64,
+        "peakHeapDeltaMB": 1.866,
+        "retainedHeapDeltaMB": 0.625,
+        "calls": {
+          "ali": 0,
+          "landing": 40,
+          "spec": 40,
+          "inia": 40
+        },
+        "resultCount": 40,
+        "logCount": 48
+      },
+      {
+        "durationMs": 454.11,
+        "peakHeapDeltaMB": 1.639,
+        "retainedHeapDeltaMB": 0.365,
+        "calls": {
+          "ali": 0,
+          "landing": 40,
+          "spec": 40,
+          "inia": 40
+        },
+        "resultCount": 40,
+        "logCount": 48
+      }
+    ],
+    "medianDurationMs": 452.88,
+    "medianPeakHeapDeltaMB": 1.752,
+    "medianRetainedHeapDeltaMB": 0.495
+  }
+]
