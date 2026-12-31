@@ -1,21 +1,20 @@
-// 把原脚本的头部注释/参数定义与 analysis/optimized-src 下的拆分源码拼成可直接运行的候选单文件。
+// 把 schema 头部与 analysis/optimized-src 下的拆分源码拼成单文件；同时生成根目录脚本和 analysis/candidate.js 镜像。
+// 日常修改请改 optimized-src 下的文件，然后运行：node analysis/build-candidate.mjs
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "..");
-const baseline = fs.readFileSync(path.join(root, "NodeRenameV2.js"), "utf8");
-const marker = "const $ = $substore;";
-const markerIndex = baseline.indexOf(marker);
-if (markerIndex < 0) throw new Error("未找到原脚本实现起点");
+const schema = fs.readFileSync(path.join(here, "optimized-src", "schema.js"), "utf8");
 
-const parts = ["md5.js", "runtime.js", "naming.js", "node-processor.js", "operator.js"].map((name) => {
+const parts = ["md5.js", "runtime.js", "api.js", "naming.js", "node-processor.js", "operator.js"].map((name) => {
   const file = path.join(here, "optimized-src", name);
   return `\n// ===== ${name} =====\n` + fs.readFileSync(file, "utf8");
 });
 
-const banner = "\n// ===== 优化候选实现（由 analysis/build-candidate.mjs 生成，请改 optimized-src 而不是本文件） =====\n";
-const output = baseline.slice(0, markerIndex) + banner + parts.join("\n");
-fs.writeFileSync(path.join(here, "candidate.js"), output);
-console.log(`已生成 analysis/candidate.js（${output.split("\n").length} 行，${Buffer.byteLength(output)} 字节）`);
+const banner = "\n// ===== 实现部分（由 analysis/build-candidate.mjs 从 optimized-src 生成；请改分片后重新生成） =====\n";
+const output = schema + banner + parts.join("\n");
+const targets = [path.join(root, "NodeRenameV2.js"), path.join(here, "candidate.js")];
+for (const target of targets) fs.writeFileSync(target, output);
+console.log(`已生成 NodeRenameV2.js 和 analysis/candidate.js（${output.split("\n").length} 行，${Buffer.byteLength(output)} 字节）`);

@@ -1,162 +1,176 @@
-// 主流程：参数检查 → 缓存预扫描 → 滚动并发处理 → 去重/编号 → 通知。
+// 主流程：安全通知与存储隔离 → 缓存预扫描 → 滚动并发 → 去重/编号 → 单次落盘缓存。
+function safeNotify(...parts) {
+  try { if (typeof $.notify === "function") $.notify(...parts); } catch {}
+}
+
+function safeErrorLog(message) {
+  try { if (typeof $.error === "function") $.error(message); } catch {}
+}
+
+function getCacheRemainingMs(key) {
+  const t = safeGetCacheTime(key);
+  return Number.isFinite(t) ? t - Date.now() : NaN;
+}
+
 async function operator(e = [], targetPlatform, env) {
-  let tzname = "";
-  let subcoll = "";
-  if (env?.source?.[e?.[0]?.subName]) {
-    tzname = env.source[e[0].subName].name;
+  const state = createRunState();
+  let tzname = "", subcoll = "";
+  const sourceObj = env && typeof env === "object" ? env.source : null;
+  const firstSubName = e && e[0] ? e[0].subName : undefined;
+  if (sourceObj && typeof sourceObj === "object" && typeof firstSubName === "string" &&
+      Object.prototype.hasOwnProperty.call(sourceObj, firstSubName) &&
+      sourceObj[firstSubName] && typeof sourceObj[firstSubName].name === "string") {
+    tzname = sourceObj[firstSubName].name;
     subcoll = "单个订阅 ";
-  } else if (env?.source?._collection?.name) {
-    tzname = env.source._collection.name;
+  } else if (sourceObj && sourceObj._collection && typeof sourceObj._collection.name === "string") {
+    tzname = sourceObj._collection.name;
     subcoll = "组合订阅 ";
   }
-  const startTime = new Date();
+
+  const startTime = Date.now();
   const support = isLoon || isSurge;
 
   function klog(...parts) {
-    console.log("[节点处理器] " + subcoll + tzname + " : " + parts);
+    try { console.log("[节点处理器] " + subcoll + tzname + " : " + parts.join(" ")); } catch {}
   }
+  for (const warning of paramWarnings) klog("参数警告: " + warning);
 
-  if (e.length < 1) {
-    $.notify(subcoll + tzname, "订阅无节点", "");
-    return e;
+  if (!Array.isArray(e) || e.length < 1) {
+    if (!offtz) safeNotify(subcoll + tzname, "订阅无节点", "");
+    return Array.isArray(e) ? e : [];
   }
-  // 不支持的环境直接整体返回，避免原先在单个 worker 里 return 导致部分处理。
   if (!support) {
-    $.notify("No Loon or Surge");
-    $.error("No Loon or Surge");
+    if (!offtz) safeNotify("No Loon or Surge");
+    safeErrorLog("No Loon or Surge");
     return e;
   }
-  if (typeof scriptResourceCache === "undefined") return e;
 
-  const bs = args.bs ? args.bs : DEFAULT_CONCURRENCY;
-  const ein = e.length;
-  const doLanding = !xy || yisp || yw || flag;
+  try {
+    const bs = INITIAL_CONCURRENCY;
+    const ein = e.length;
+    const doLanding = !xy || yisp || yw || flag;
 
-  klog(`开始处理节点: ${ein} 个`);
-  klog(`批处理节点数: ${bs} 个`);
-  klog(`设定api超时: ${zhTime(timeout)}`);
-  klog(`有缓api超时: ${zhTime(cd)}`);
+    klog(`开始处理节点: ${ein} 个`);
+    klog(`批处理节点数: ${bs} 个`);
+    klog(`设定api超时: ${zhTime(state.timeout)}`);
+    klog(`有缓api超时: ${zhTime(state.cd)}`);
 
-  let expiryNotice = "";
-  let intimed = "";
-  let cachedCount = 0;
-  for (const pk of e) {
-    try {
-      const id = getLandingKey(pk);
-      if (scriptResourceCache.get(id)) cachedCount++;
-      if (cachedCount > ein / 2) {
-        klog(`检查缓存数量: ${cachedCount}/${ein} 个`);
-        timeout = cd;
-        onen = true;
-        if (isLoon) intimed = $.read(LOON_TTL_KEY);
-        const cachedAt = scriptResourceCache.gettime(id);
-        let ttl;
-        if (isLoon) {
-          ttl = LOON_TTL_TABLE[intimed] || DEFAULT_CACHE_MS;
-          if (ttl === "cacheTtlMs") ttl = cacheTtlMs;
-        } else if (targetPlatform === "Surge" && ttlCustomized) {
-          ttl = cacheTtlMs;
-        } else {
-          ttl = Number(cachedExpiration);
+    let expiryNotice = "", expirySummary = "";
+    let cachedCount = 0;
+    const cachedRemainingList = [];
+    for (const pk of e) {
+      try {
+        const id = getLandingKey(state, pk);
+        const cachedLanding = safeGetCacheItem(id);
+        if (cachedLanding && isUsableLandingData(cachedLanding)) {
+          cachedCount++;
+          const remain = getCacheRemainingMs(id);
+          if (Number.isFinite(remain)) cachedRemainingList.push(remain);
         }
-        expiryNotice = `, ${zhTime(parseInt(cachedAt, 10) - Date.now() + parseInt(ttl, 10))}后过期 \n`;
-        break;
-      }
-    } catch (error) {
-      delog(error.message);
+      } catch (error) { delog(error && error.message); }
     }
-  }
+    if (cachedCount > ein / 2) {
+      state.onen = true;
+      klog(`检查缓存数量: ${cachedCount}/${ein} 个（命中过半）`);
+    }
+    if (cachedRemainingList.length > 0) {
+      const earliest = Math.min(...cachedRemainingList);
+      expirySummary = `缓存最早${formatRemaining(earliest)}`;
+      expiryNotice = `, ${expirySummary} `;
+    }
 
-  if (!onen && !offtz) {
-    $.notify(subcoll + tzname, `开始处理节点: ${ein} 个 批处理数量: ${bs} 个`, "请等待处理完毕后再次点击预览");
-  }
+    if (!state.onen && !offtz) {
+      safeNotify(subcoll + tzname, `开始处理节点: ${ein} 个 并发: ${bs} 个`, "请等待处理完毕后再次点击预览");
+    }
 
-  const originalNodes = e.slice();
-  let nextIndex = 0;
-  let doneCount = 0;
-  let landingIpCount = 0;
-  let firstLandingIp;
-  let allLandingSame = true;
-  const recordLanding = (ip) => {
-    if (landingIpCount === 0) firstLandingIp = ip;
-    else if (ip !== firstLandingIp) allLandingSame = false;
-    landingIpCount++;
-  };
+    const originalNodes = e.slice();
+    const namedNodesSet = new Set();
+    let nextIndex = 0, doneCount = 0, namedCount = 0;
+    const progressLogTargets = new Set([0.25, 0.5, 0.75].map((r) => Math.ceil(ein * r)).filter((n) => n > 0 && n < ein));
+    const progressNotifyTarget = ein >= 10 ? Math.ceil(ein / 2) : -1;
+    let landingIpCount = 0, firstLandingIp, allLandingSame = true;
+    const recordLanding = (ip) => {
+      if (landingIpCount === 0) firstLandingIp = ip;
+      else if (ip !== firstLandingIp) allLandingSame = false;
+      landingIpCount++;
+    };
 
-  // 滚动补位：最多 bs 个 worker，完成一个立刻补下一个。
-  const worker = async () => {
-    while (nextIndex < originalNodes.length) {
-      const pk = originalNodes[nextIndex++];
-      await processNode(pk, { doLanding, recordLanding });
-      doneCount++;
-      klog(`处理进度${doneCount}/${ein}`);
-      if (!onen && !offtz && ein > doneCount * 2) {
-        if (doneCount >= ein / 3 && doneCount < (ein * 2) / 3) {
-          $.notify(subcoll + tzname, `处理进度${doneCount}/${ein}`, "耐心等待, 请勿重复点击预览...");
+    const worker = async () => {
+      while (nextIndex < originalNodes.length) {
+        const pk = originalNodes[nextIndex++];
+        const ok = await processNode(pk, { doLanding, recordLanding, state });
+        if (ok) { namedCount++; namedNodesSet.add(pk); }
+        doneCount++;
+        if (progressLogTargets.has(doneCount) || debug) klog(`处理进度${doneCount}/${ein}`);
+        if (!state.onen && !offtz && doneCount === progressNotifyTarget) {
+          safeNotify(subcoll + tzname, `处理进度${doneCount}/${ein}`, "耐心等待, 请勿重复点击预览...");
         }
       }
-    }
-  };
-  const workerCount = Math.min(Math.max(1, Number(bs) || 1), originalNodes.length);
-  await Promise.all(Array.from({ length: workerCount }, () => worker()));
+    };
+    const workerCount = Math.min(bs, originalNodes.length);
+    await Promise.all(Array.from({ length: workerCount }, () => worker()));
 
-  e = xy ? originalNodes : removels(originalNodes);
-  const eout = e.length;
+    e = xy ? originalNodes : dedupNodes(originalNodes);
+    const eout = e.length;
 
-  // 只有全部输入节点都拿到落地结果且落地 IP 全部相同，才提示安装支持指定节点的版本；
-  // 原先 newnode 为空时 every 也返回 true，xy/flag 场景下全部失败会误报。
-  if (eout > 3 && isSurge && doLanding && landingIpCount === ein && allLandingSame) {
-    klog(`未使用带指定节点功能的 SubStore, 或所有节点落地IP相同`);
-    $.notify(
-      "节点处理器：点击以安装对应版本",
-      "未使用带指定节点功能的 SubStore，或所有节点落地IP相同",
-      "",
-      { url: "https://raw.githubusercontent.com/sub-store-org/Sub-Store/master/config/Surge-ability.sgmodule" }
-    );
-    return removeqc(e);
-  }
-
-  e = removeqc(e);
-  e = jxh(e);
-  if (numone) e = onee(e);
-
-  const endTime = new Date();
-  const timeDiff = endTime.getTime() - startTime.getTime();
-  if (dns) klog(`dns解析后共: ${eout} 个`);
-  if (apiRead > 0) klog(`读取api缓存: ${apiRead} 个`);
-  if (apiWrite > 0) klog(`写入api缓存: ${apiWrite} 个`);
-  klog(`处理完后剩余: ${eout} 个`);
-
-  if (eout === 0 && ein !== 0) {
-    let failureCount = parseInt($.read(NULL_VALUE_KEY), 10);
-    if (isNaN(failureCount)) {
-      klog(`错误1次, 3次后将清理所有节点缓存`);
-      $.write("0", NULL_VALUE_KEY);
-    } else {
-      failureCount += 1;
-      klog(`错误${failureCount}次, 3次后将清理所有节点缓存`);
-      $.write(failureCount.toString(), NULL_VALUE_KEY);
-      if (failureCount > 3) {
-        $.write("{}", SUBSTORE_CACHE_KEY);
-        klog(`错误${failureCount}次, 已清理所有节点缓存`);
-        failureCount = 0;
-        $.write(failureCount.toString(), NULL_VALUE_KEY);
+    if (eout > 3 && isSurge && doLanding && landingIpCount === ein && allLandingSame) {
+      klog("未使用带指定节点功能的 SubStore, 或所有节点落地IP相同");
+      if (!offtz) {
+        safeNotify(
+          "节点处理器：点击以安装对应版本",
+          "未使用带指定节点功能的 SubStore，或所有节点落地IP相同",
+          "",
+          { url: "https://raw.githubusercontent.com/sub-store-org/Sub-Store/master/config/Surge-ability.sgmodule" }
+        );
       }
+      return jxh(removeqc(e), numone);
     }
-  }
 
-  if (isLoon) {
-    klog("缓存过期时间: " + intimed + ", 还剩" + expiryNotice.replace(/,|\n/g, ""));
-  } else {
-    klog("缓存过期时间: " + zhTime(cachedExpiration) + ", 还剩" + expiryNotice.replace(/,|\n/g, ""));
-  }
-  klog(`此方法总用时: ${zhTime(timeDiff)}\n----节点处理器----\n\n\n\n\n`);
+    // 只对成功命名的节点编号；保留原名的回退节点名称逐字不变，整体节点顺序保持原样
+    const namedList = e.filter((node) => namedNodesSet.has(node));
+    const numberedNames = buildNumberedNames(namedList, numone);
+    const nameByNode = new Map();
+    const usedNames = new Set(numberedNames);
+    for (let i = 0; i < namedList.length; i++) nameByNode.set(namedList[i], numberedNames[i]);
+    e = e.map((node) => {
+      const copy = { ...node };
+      delete copy.qc;
+      if (namedNodesSet.has(node)) {
+        copy.name = nameByNode.get(node);
+      } else {
+        // 回退节点不冲突时逐字保留原名；若原名与已有输出撞名，仅对撞名项加序号保证 Loon 内名称唯一
+        let candidate = node.name;
+        let suffixNum = 1;
+        while (usedNames.has(candidate)) {
+          candidate = node.name + XHFGF + String(suffixNum++).padStart(2, "0");
+        }
+        copy.name = candidate;
+        usedNames.add(candidate);
+      }
+      return copy;
+    });
 
-  const readLog = apiRead ? `读取缓存:${apiRead} ` : "";
-  const writeLog = apiWrite ? `写入缓存:${apiWrite}, ` : "";
-  const passed = eout === ein && eout === 0 ? "" : eout === ein ? "全部通过测试, " : "去除无效节点后有" + eout + "个, ";
-  if (!offtz) {
-    $.notify(`${subcoll}${tzname} 共${ein}个节点`, "", `${writeLog}${readLog}${expiryNotice}${passed}用时:${zhTime(timeDiff)}`);
+    const timeDiff = Date.now() - startTime;
+    const keptCount = ein - namedCount;
+
+    if (state.apiRead > 0) klog(`读取api缓存: ${state.apiRead} 个`);
+    if (state.apiWrite > 0) klog(`写入api缓存: ${state.apiWrite} 个`);
+    klog(`命名成功: ${namedCount} 个, 保留原名: ${keptCount} 个, 输出: ${eout} 个`);
+    klog("缓存命中状态: " + (state.onen ? "过半" : "未过半") + (expirySummary ? "，" + expirySummary : ""));
+    klog(`此方法总用时: ${zhTime(timeDiff)}\n----节点处理器----\n`);
+
+    const parts = [];
+    if (state.apiWrite > 0) parts.push(`写入缓存:${state.apiWrite}, `);
+    if (state.apiRead > 0) parts.push(`读取缓存:${state.apiRead}, `);
+    if (expiryNotice) parts.push(expiryNotice);
+    parts.push(`命名${namedCount}个`);
+    if (keptCount > 0) parts.push(`、保留原名${keptCount}个`);
+    if (eout !== ein) parts.push(`、去重后剩${eout}个`);
+    parts.push(`，用时:${zhTime(timeDiff)}`);
+    if (!offtz) safeNotify(`${subcoll}${tzname} 共${ein}个节点`, "", parts.join(""));
+    return e;
+  } finally {
+    // 无论成功、异常还是提前返回，统一最多一次真实落盘；落盘异常绝不向上抛。
+    flushScriptCacheOnce(state);
   }
-  return e;
 }

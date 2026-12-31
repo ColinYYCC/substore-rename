@@ -1,80 +1,76 @@
-// 处理单个节点：入口/落地归属地查询 + 名称组装。
-// 关键改动：
-// 1) 落地查询与入口 DNS 并行；IPv6 入口的 SPEC 与 ipwho.is 查询并行。
-// 2) inflag 改为节点内局部变量；直连节点用落地国家代码，不再残留上一个节点的旗帜。
-// 3) 不再修改共享的 FGF，game 分隔符不再被后续节点清空。
-// 4) 直连节点 + dnsjx 时 server 回退到 inServer，不再被写成空字符串。
-async function processNode(pk, { doLanding, recordLanding }) {
+// 处理单个节点：各查询环节独立容错，任何接口失败都只影响名称细化，绝不抛出丢弃节点。
+async function processNode(pk, context) {
+  const { doLanding, recordLanding, state } = context;
+  const originalName = pk && typeof pk.name === "string" ? pk.name : "";
+  delete pk.qc;
+
   try {
-    // 落地查询只依赖节点本身，先发起，不等待 DNS 结果。
-    const landingRequest = doLanding
-      ? queryLanding(pk).then(
-          (value) => ({ ok: true, value }),
-          (error) => ({ ok: false, error })
-        )
-      : null;
-
-    const resolved = await resolveHost(pk.server);
-    const isNoAli = resolved === "keyn";
-    const inServer = isNoAli ? pk.server : resolved;
-    const isV6 = !isNoAli && IPV6_PATTERN.test(inServer);
-
-    let btip = true;
-    let outu = "";
-    let outips = "";
-    let luodi = "";
-    let yuanisp = "";
-    let iflag = "";
-
+    let outips = "", outu = "", luodi = "", yuanisp = "", landingOk = false;
     if (doLanding) {
-      const landing = await landingRequest;
-      if (!landing.ok) throw landing.error;
-      const outip = landing.value;
-      const {
-        country: outCountry,
-        countryCode: outCode,
-        city: outCity,
-        query: outQuery,
-        isp: outIsp,
-      } = outip;
-      if (yisp) yuanisp = FGFS + outIsp;
-      if (debug) pk.keyoutld = outip;
-      delog("落地信息 " + JSON.stringify(outip));
-      outu = outCode;
-      outips = outQuery;
-      luodi = outCountry === "中国" ? outCity : yw ? outCode : outCountry;
-      btip = outQuery !== inServer;
+      try {
+        const outip = await queryLanding(state, pk);
+        outips = canonicalIpOrLower(outip.query);
+        outu = outip.countryCode;
+        yuanisp = yisp && outip.isp ? FGF + outip.isp : "";
+        luodi = outip.countryCode === "CN" ? (outip.city || outip.country) : (yw ? outip.countryCode : outip.country);
+        if (debug) pk.keyoutld = outip;
+        landingOk = true;
+      } catch (error) {
+        delog(originalName + " 落地未成功: " + (error && error.message));
+      }
     }
 
-    let inQcip = "";
-    let Oisp = "";
-    let Oispflag = "";
-    let Osh = "";
-    let Oct = "";
-    let zhi = "";
+    // 非 xy 模式且未查到落地：保留原名、不写 qc（不参与去重，绝不丢节点）。
+    if (doLanding && !landingOk && !xy) {
+      pk.name = originalName;
+      return false;
+    }
+
+    const inServer = await resolveHost(state, pk.server);
+    const inServerKey = canonicalIpOrLower(inServer);
+    let inQcip = inServerKey;
+    let Oisp = "", Oispflag = "", Osh = "", Oct = "", zhi = "", iflag = "";
     let isCN = false;
 
-    // ipwho.is 的入口结果（IPv6、非中国入口、或 DNS 未解析出 IP 时使用）。
+    const applySpecCnIsp = (ispValue) => {
+      if (!iisp) return;
+      const ispText = typeof ispValue === "string" ? ispValue : "";
+      const cleanIsp = ispText.replace(/中国/g, "");
+      if (flag) {
+        Oispflag = Object.prototype.hasOwnProperty.call(ISP_ICONS, cleanIsp) ? ISP_ICONS[cleanIsp] : "🅲";
+      } else {
+        Oisp = /电信|联通|移动|广电/.test(ispText) ? cleanIsp : "企业";
+      }
+    };
+
     const applyIpWhoEntry = (inip) => {
-      let { country: inCountry, city: inCity, query: inQuery, regionName: inRegion, countryCode: inCode } = inip;
-      if (inflag) iflag = getflag(inCode);
-      if (debug) pk.keyinipapi = inip;
-      delog("ipapi入口 " + JSON.stringify(inip));
-      inQcip = inQuery;
-      if (inCountry === "中国") {
+      const inCountry = inip.country || "";
+      let inCity = inip.city || "";
+      const inRegion = inip.regionName || "";
+      const inQuery = inip.query || "";
+      const inCode = inip.countryCode || "";
+      if (inflag && inCode) iflag = getflag(inCode);
+      if (inQuery) inQcip = canonicalIpOrLower(inQuery);
+      const cnEntry = inCode === "CN" || (!inCode && inCountry === "中国");
+      if (cnEntry) {
         if (/[a-zA-Z]/.test(inCity)) inCity = inRegion;
         if (inCity === inRegion) inCity = "";
-        if (sheng && city) {
-          Osh = inRegion;
-          Oct = inCity;
-        } else if (sheng) {
-          Osh = inRegion;
-        } else if (city) {
-          Oct = inCity ? inCity : inRegion;
+        if (sheng && city) { Osh = inRegion; Oct = inCity; }
+        else if (sheng) Osh = inRegion;
+        else if (city) Oct = inCity || inRegion;
+        if (iisp && inip.isp) {
+          const ispText = inip.isp;
+          const cleanIsp = ispText.replace(/中国/g, "");
+          if (flag) {
+            if (!Oispflag || Oispflag === "🅲") {
+              const icon = Object.prototype.hasOwnProperty.call(ISP_ICONS, cleanIsp) ? ISP_ICONS[cleanIsp] : "";
+              Oispflag = icon || Oispflag || "🅲";
+            }
+          } else if (!Oisp || Oisp === "企业") {
+            Oisp = /电信|联通|移动|广电/.test(ispText) ? cleanIsp : "企业";
+          }
         }
-        // 只有开启 iisp 才补通用图标，且不覆盖前面已查到的运营商图标。
-        if (flag && iisp && !Oispflag) Oispflag = "🅲";
-      } else if (inQuery === outips) {
+      } else if (inQuery && canonicalIpOrLower(inQuery) === outips && doLanding) {
         if (flag) Oispflag = "🆉";
         if (sheng || city || iisp) zhi = "直连";
       } else if (yuan) {
@@ -86,77 +82,71 @@ async function processNode(pk, { doLanding, recordLanding }) {
       }
     };
 
-    if (btip || xy) {
-      if (isNoAli) {
-        applyIpWhoEntry(await queryEntry(inServer));
-      } else {
-        // IPv6 入口必然要查 ipwho.is，可以让它和 SPEC 同时请求；IPv4 仍按 SPEC 结果决定是否要查。
-        const entryFallback = isV6 ? queryEntry(inServer) : null;
-        if (entryFallback) entryFallback.catch(() => {});
+    const btip = doLanding ? outips !== inServerKey : true;
+    const isDirect = doLanding && !btip && !xy;
 
-        const spec = await querySpec(inServer);
-        let { country: inCountry, regionName: inRegion, city: inCity, isp: inSpIsp, countryCode: inCode } = spec;
-        if (inflag) iflag = getflag(inCode);
-        if (debug) pk.keyinsp = spec;
-        isCN = inCountry === "中国";
-        inQcip = inServer;
-
-        if (isCN) {
-          if (debug) pk.keyinsp = spec;
-          delog("国内入口 " + JSON.stringify(spec));
-          if (iisp && flag) {
-            const cleanIsp = inSpIsp.replace(/中国/g, "");
-            Oispflag = Object.prototype.hasOwnProperty.call(ISP_ICONS, cleanIsp) ? ISP_ICONS[cleanIsp] : "🅲";
-          } else if (iisp) {
-            Oisp = /电信|联通|移动|广电/.test(inSpIsp) ? inSpIsp.replace(/中国/g, "") : "企业";
-          }
-          if (inRegion === inCity) inCity = "";
-          if (sheng && city) {
-            Osh = inRegion;
-            Oct = inCity;
-          } else if (sheng) {
-            Osh = inRegion;
-          } else if (city) {
-            Oct = inCity ? inCity : inRegion;
-          }
-        }
-
-        if (isV6 || !isCN) {
-          applyIpWhoEntry(await (entryFallback || queryEntry(inServer)));
-        }
-      }
-    } else {
-      // 直连：入口 IP 等于落地 IP，不查入口接口；入口旗帜直接取落地国家。
+    if (isDirect) {
+      // 入口 IP 与落地 IP 相同即直连，无需再查 SPEC/INIA
       if (flag) Oispflag = "🆉";
       if (sheng || city || iisp) zhi = "直连";
       if (inflag) iflag = getflag(outu);
+    } else if (xy || iisp || city || sheng || inflag || yuan) {
+      if (isValidIPv4(inServer)) {
+        let spec = null;
+        try { spec = await querySpec(state, inServer); } catch (error) { delog("SPEC未成功: " + (error && error.message)); }
+        isCN = Boolean(spec && spec.countryCode === "CN");
+        if (spec) {
+          if (inflag && spec.countryCode) iflag = getflag(spec.countryCode);
+          if (isCN) {
+            applySpecCnIsp(spec.isp);
+            let inCity = spec.city || "";
+            if (spec.regionName === inCity) inCity = "";
+            if (sheng && city) { Osh = spec.regionName || ""; Oct = inCity; }
+            else if (sheng) Osh = spec.regionName || "";
+            else if (city) Oct = inCity || spec.regionName || "";
+          }
+        }
+        if (!isCN) {
+          try { applyIpWhoEntry(await queryEntry(state, inServer)); } catch (error) { delog("INIA未成功: " + (error && error.message)); }
+        }
+      } else {
+        // IPv6 或域名（DNS 未解出 IPv4）直接走 ipwho.is 查入口归属
+        try { applyIpWhoEntry(await queryEntry(state, inServer)); } catch (error) { delog("入口查询未成功: " + (error && error.message)); }
+      }
     }
 
-    const adflag = flag ? getflag(outu) : "";
-    const OGame = game && GAME_PATTERN.test(pk.name) ? (flag ? "🎮" : FGF + "Game") : "";
+    const adflag = flag && doLanding ? getflag(outu) : "";
+    const OGame = game && GAME_PATTERN.test(originalName) ? (flag ? "🎮" : FGF + "Game") : "";
     let nxx = "";
     if (bl) {
-      const match = pk.name.match(RATE_PATTERN);
-      if (match) {
-        const rate = match[0].match(/(\d[\d.]*)/)[0];
-        if (rate !== "1") nxx = XHFGF + rate + "X";
+      let rate = null;
+      for (const pattern of RATE_PATTERNS) {
+        const match = originalName.match(pattern);
+        if (match) { rate = Number(match[1]); break; }
       }
+      if (rate !== null && Number.isFinite(rate) && rate > 0 && rate !== 1) nxx = XHFGF + rate + "X";
     }
 
     const entryEnabled = Boolean(iisp || city || sheng || xy || inflag);
     if (!entryEnabled) Oispflag = "";
-    // 原脚本在未启用入口字段时清空 FGF；这里改为只在拼接时用局部变量，避免污染 game 标签。
     const joinSeparator = entryEnabled ? FGF : "";
-    const entryName = [FIRST_NAME, Oispflag, Osh, Oct, Oisp, zhi].filter((part) => part !== "").join("");
-    const landingName = [adflag, luodi, OGame, nxx, yuanisp].filter((part) => part !== "").join("");
+    const entryName = [FIRST_NAME, Oispflag, Osh, Oct, Oisp, zhi].filter((part) => typeof part === "string" && part !== "").join("");
+    const landingName = [adflag, luodi, OGame, nxx, yuanisp].filter((part) => typeof part === "string" && part !== "").join("");
     let overName = entryName && landingName ? entryName + joinSeparator + landingName : entryName + landingName;
-    if (xy) overName = overName ? overName + FGF + pk.name : pk.name;
+    if (xy) overName = overName ? overName + FGF + originalName : originalName;
+    if (!overName) throw new Error("命名结果为空");
 
-    recordLanding(outips);
-    if (dns) pk.server = inQcip || inServer;
-    pk.name = inflag ? iflag + overName : overName;
-    pk.qc = inQcip + outips;
+    if (dns && (isValidIPv4(inServer) || isValidIPv6(inServer))) pk.server = inServer;
+    pk.name = inflag && iflag ? iflag + overName : overName;
+    if (landingOk) {
+      pk.qc = JSON.stringify([inQcip || inServerKey, outips]);
+      recordLanding(outips);
+    }
+    return true;
   } catch (error) {
-    delog((pk && pk.name ? pk.name + " " : "") + error.message);
+    delog(originalName + " 处理异常已保留原名: " + (error && error.message));
+    pk.name = originalName;
+    delete pk.qc;
+    return false;
   }
 }

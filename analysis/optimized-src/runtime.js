@@ -1,104 +1,177 @@
-// 参数、常量、缓存与四类接口请求。所有接口请求走同一个辅助函数，避免四份重复模板。
+// 常量、参数解析与校验、UTF-8 MD5、IP 规范化与每次运行独立的状态。
 const $ = $substore;
-const args = $arguments;
-const { isLoon, isSurge } = $substore.env;
+const args = $arguments || {};
+const { isLoon, isSurge } = $substore.env || {};
 const TARGET = isLoon ? "Loon" : isSurge ? "Surge" : undefined;
 
-const EXPIRATION_KEY = "#sub-store-csr-expiration-time";
-const SUBSTORE_CACHE_KEY = "#sub-store-cached-script-resource";
-const NULL_VALUE_KEY = "#SubStoreNullvalue";
-const LOON_TTL_KEY = "#节点缓存有效期";
 const IPWHO_URL = "https://ipwho.is/";
 const SPEEDTEST_URL = "https://api-v3.speedtest.cn/ip?ip=";
+const IP_API_LANDING_URL = "http://ip-api.com/json/?lang=zh-CN&fields=status,query,country,countryCode,city,regionName,isp";
 const ALI_DNS = ["223.5.5.5", "223.6.6.6"];
 
-const DEFAULT_TIMEOUT_MS = 1000;
+const DEFAULT_TIMEOUT_MS = 5000;
 const DEFAULT_CONCURRENCY = 10;
-const DEFAULT_CACHE_MS = 1728e5;
+const MAX_CONCURRENCY = 100;
+const MAX_TIMER_MS = 2147483647;
+// 落地失败短期负缓存 10 分钟：防止不可达节点每次刷新都拖满超时；到期自动重试，不受 h/min 影响。
+const LANDING_NEG_TTL_MS = 6e5;
 
-const LOON_TTL_TABLE = {
-  "1分钟": 6e4,
-  "5分钟": 3e5,
-  "10分钟": 6e5,
-  "30分钟": 18e5,
-  "1小时": 36e5,
-  "2小时": 72e5,
-  "3小时": 108e5,
-  "6小时": 216e5,
-  "12小时": 432e5,
-  "24小时": 864e5,
-  "48小时": 1728e5,
-  "72小时": 2592e5,
-  参数传入: "cacheTtlMs",
-};
-
-const IPV4_PATTERN = /^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/;
-const IPV6_PATTERN = /^([0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}$/;
 const ISP_ICONS = { 电信: "🅳", 联通: "🅻", 移动: "🆈", 广电: "🅶" };
 const GAME_PATTERN = /game|游戏/i;
-const RATE_PATTERN = /((倍率|X|x|×)\D?((\d\.)?\d+)\D?)|((\d\.)?\d+)(倍|X|x|×)/;
+const RATE_PATTERNS = [
+  /倍率\s*(\d+(?:\.\d+)?)/,
+  /(\d+(?:\.\d+)?)\s*倍/,
+  /(?:^|[^A-Za-z0-9])(?:[Xx×])\s*(\d+(?:\.\d+)?)(?![\d.])(?!\s*[GgMmKkTt])/,
+  /(\d+(?:\.\d+)?)\s*[Xx×](?![A-Za-z0-9])/,
+];
 
-// 与原脚本保持一致的参数语义：只有显式提供的非空字符串才解码。
-const FGF = args.fgf == null ? " " : decodeURI(args.fgf);
-const FGFS = FGF;
-const XHFGF = args.sn == null ? " " : decodeURI(args.sn);
-const FIRST_NAME = args.name ? decodeURI(args.name) : "";
-const {
-  yw,
-  bl,
-  iisp,
-  xy,
-  yisp,
-  city,
-  flag,
-  inflag,
-  game,
-  yuan,
-  sheng,
-  offtz,
-  snone: numone,
-} = args;
-const dns = args.dnsjx;
-const debug = args.debug;
-
-const minArg = args.min ? decodeURI(args.min) : "";
-const hourArg = args.h ? decodeURI(args.h) : "";
-let cacheTtlMs = DEFAULT_CACHE_MS;
-let ttlCustomized = false;
-if (minArg !== "") {
-  ttlCustomized = true;
-  cacheTtlMs = parseInt(minArg, 10) * 6e4;
-} else if (hourArg !== "") {
-  ttlCustomized = true;
-  cacheTtlMs = parseInt(hourArg, 10) * 36e5;
+function safeDecodeParam(value) {
+  const text = String(value);
+  try { return decodeURI(text); } catch { return text; }
 }
-$.write(JSON.stringify(cacheTtlMs), EXPIRATION_KEY);
-const cachedExpiration = $.read(EXPIRATION_KEY);
 
-let cd = args.cd ? args.cd : 0;
-let timeout = args.timeout ? args.timeout : DEFAULT_TIMEOUT_MS;
-let onen = false;
+function toBool(value) {
+  return value === true || value === "true" || value === 1 || value === "1";
+}
 
-let apiRead = 0;
-let apiWrite = 0;
+// 链接参数里无值写法（如 fgf=）会被官方解析成布尔 true：字符串参数遇 true 视为空字符串。
+function toStringParam(value, fallback) {
+  if (value === undefined || value === null) return fallback;
+  if (typeof value === "boolean") return "";
+  return safeDecodeParam(String(value));
+}
 
-const landingCache = new Map();
-const aliCache = new Map();
-const specCache = new Map();
-const entryCache = new Map();
-const md5Memo = new Map();
+function toFiniteNumber(value) {
+  if (value === null || value === undefined || value === "" || typeof value === "boolean") return NaN;
+  return Number(value);
+}
 
-function memoMD5(input) {
-  let digest = md5Memo.get(input);
+const paramWarnings = [];
+function readBoundedNumber(value, fallback, min, max, label) {
+  if (value === undefined || value === null || value === "") return fallback;
+  const number = toFiniteNumber(value);
+  if (!Number.isFinite(number) || number < min || number > max) {
+    paramWarnings.push(`${label} 参数无效，已使用默认值 ${fallback}`);
+    return fallback;
+  }
+  return number;
+}
+
+function readDurationMs(value, unitMs, label) {
+  if (value === undefined || value === null || value === "") return null;
+  const number = toFiniteNumber(value);
+  if (!Number.isFinite(number) || number <= 0 || number * unitMs > MAX_TIMER_MS) {
+    paramWarnings.push(`${label} 参数无效，已忽略`);
+    return null;
+  }
+  return number * unitMs;
+}
+
+function readConcurrency(value) {
+  if (value === undefined || value === null || value === "") return DEFAULT_CONCURRENCY;
+  const number = toFiniteNumber(value);
+  if (!Number.isFinite(number) || number < 1) {
+    paramWarnings.push(`bs 参数无效，已使用默认并发 ${DEFAULT_CONCURRENCY}`);
+    return DEFAULT_CONCURRENCY;
+  }
+  const integer = Math.floor(number);
+  if (integer > MAX_CONCURRENCY) {
+    paramWarnings.push(`bs 超过上限 ${MAX_CONCURRENCY}，已按 ${MAX_CONCURRENCY} 处理`);
+    return MAX_CONCURRENCY;
+  }
+  return integer;
+}
+
+const FGF = toStringParam(args.fgf, " ");
+const XHFGF = toStringParam(args.sn, " ");
+const FIRST_NAME = toStringParam(args.name, "");
+const yw = toBool(args.yw), bl = toBool(args.bl), iisp = toBool(args.iisp), xy = toBool(args.xy);
+const yisp = toBool(args.yisp), city = toBool(args.city), flag = toBool(args.flag), inflag = toBool(args.inflag);
+const game = toBool(args.game), yuan = toBool(args.yuan), sheng = toBool(args.sheng), offtz = toBool(args.offtz);
+const numone = toBool(args.snone), dns = toBool(args.dnsjx), debug = toBool(args.debug);
+
+const minRaw = toStringParam(args.min, "");
+const hourRaw = toStringParam(args.h, "");
+const minMs = readDurationMs(minRaw, 6e4, "min");
+const hourMs = readDurationMs(hourRaw, 36e5, "h");
+if (minRaw !== "" && hourRaw !== "") paramWarnings.push("h 与 min 同时传入，优先使用 min（若 min 无效则使用 h）");
+// 仅在用户显式传入合法 h/min 时指定 TTL；否则传 undefined 让官方 set 使用官方设置。
+const customCacheTtlMs = minMs !== null ? minMs : (hourMs !== null ? hourMs : null);
+
+const INITIAL_CD = readBoundedNumber(args.cd, 0, 0, MAX_TIMER_MS, "cd");
+const INITIAL_TIMEOUT = readBoundedNumber(args.timeout, DEFAULT_TIMEOUT_MS, 1, MAX_TIMER_MS, "timeout");
+const INITIAL_CONCURRENCY = readConcurrency(args.bs);
+
+function hasScriptCache() {
+  return typeof scriptResourceCache !== "undefined" && scriptResourceCache !== null;
+}
+
+// 每次 operator 调用独立的状态与缓存 Map，避免跨次/并发调用互相污染。
+function createRunState() {
+  const batchCacheThis = { _persist() {} };
+  Object.defineProperty(batchCacheThis, "resourceCache", {
+    get() { return hasScriptCache() ? scriptResourceCache.resourceCache : undefined; },
+  });
+  return {
+    cd: INITIAL_CD,
+    timeout: INITIAL_TIMEOUT,
+    onen: false,
+    apiRead: 0,
+    apiWrite: 0,
+    cacheDirty: false,
+    cacheTtlMs: customCacheTtlMs,
+    batchCacheThis,
+    landingCache: new Map(),
+    negLandingMem: new Set(),
+    aliCache: new Map(),
+    specCache: new Map(),
+    entryCache: new Map(),
+    landingKeyCache: new WeakMap(),
+    md5Memo: new Map(),
+  };
+}
+
+function utf8ToBinaryString(text) {
+  const str = String(text);
+  if (typeof TextEncoder !== "undefined") {
+    const bytes = new TextEncoder().encode(str);
+    let out = "";
+    for (let i = 0; i < bytes.length; i += 8192) {
+      out += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
+    }
+    return out;
+  }
+  let out = "";
+  for (let i = 0; i < str.length; i++) {
+    let code = str.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff && i + 1 < str.length) {
+      const low = str.charCodeAt(i + 1);
+      if (low >= 0xdc00 && low <= 0xdfff) { code = 0x10000 + ((code - 0xd800) << 10) + (low - 0xdc00); i++; }
+    }
+    if (code < 0x80) out += String.fromCharCode(code);
+    else if (code < 0x800) out += String.fromCharCode(0xc0 | (code >> 6), 0x80 | (code & 0x3f));
+    else if (code < 0x10000) out += String.fromCharCode(0xe0 | (code >> 12), 0x80 | ((code >> 6) & 0x3f), 0x80 | (code & 0x3f));
+    else out += String.fromCharCode(0xf0 | (code >> 18), 0x80 | ((code >> 12) & 0x3f), 0x80 | ((code >> 6) & 0x3f), 0x80 | (code & 0x3f));
+  }
+  return out;
+}
+
+// 原 MD5 按 charCode & 255 取字节，先转 UTF-8 字节串即可避免非 ASCII 截断碰撞；纯 ASCII 哈希保持不变。
+function md5Utf8(text) {
+  return MD5(utf8ToBinaryString(text));
+}
+
+function memoMD5(state, input) {
+  let digest = state.md5Memo.get(input);
   if (digest === undefined) {
-    digest = MD5(input);
-    md5Memo.set(input, digest);
+    digest = md5Utf8(input);
+    state.md5Memo.set(input, digest);
   }
   return digest;
 }
 
 function delog(...parts) {
-  if (debug) console.log("[节点处理器] :" + parts);
+  if (debug) console.log("[节点处理器] :" + parts.join(" "));
 }
 
 function withTimeout(promise, ms, label) {
@@ -106,157 +179,91 @@ function withTimeout(promise, ms, label) {
   return new Promise((resolve, reject) => {
     timer = setTimeout(() => reject(new Error(label)), ms);
     promise.then(
-      (value) => {
-        clearTimeout(timer);
-        resolve(value);
-      },
-      (error) => {
-        clearTimeout(timer);
-        reject(error);
-      }
+      (value) => { clearTimeout(timer); resolve(value); },
+      (error) => { clearTimeout(timer); reject(error); }
     );
   });
 }
 
-// 落地缓存按“完整节点身份”区分，只排除展示名与运行期临时字段，避免同 server:port 的不同线路串数据。
+function isValidIPv4(value) {
+  if (typeof value !== "string") return false;
+  const parts = value.split(".");
+  return parts.length === 4 && parts.every((part) => /^\d{1,3}$/.test(part) && Number(part) <= 255);
+}
+
+function parseIPv6Groups(value) {
+  if (typeof value !== "string") return null;
+  let text = value.trim();
+  const bracket = text.match(/^\[(.+)\]$/);
+  if (bracket) text = bracket[1];
+  if (!text.includes(":")) return null;
+  const zoneIdx = text.indexOf("%");
+  if (zoneIdx !== -1) {
+    if (zoneIdx === text.length - 1) return null;
+    text = text.slice(0, zoneIdx);
+  }
+  text = text.toLowerCase();
+  if ((text.match(/::/g) || []).length > 1) return null;
+  if (text.includes(".")) {
+    const lastColon = text.lastIndexOf(":");
+    const tail = lastColon === -1 ? text : text.slice(lastColon + 1);
+    if (!isValidIPv4(tail)) return null;
+    const o = tail.split(".").map(Number);
+    text = (lastColon === -1 ? "" : text.slice(0, lastColon + 1)) + (((o[0] << 8) | o[1]).toString(16)) + ":" + (((o[2] << 8) | o[3]).toString(16));
+  }
+  const isGroup = (g) => /^[0-9a-f]{1,4}$/.test(g);
+  let groups;
+  if (text.includes("::")) {
+    const [left, right] = text.split("::");
+    const leftArr = left ? left.split(":") : [];
+    const rightArr = right ? right.split(":") : [];
+    if (leftArr.length + rightArr.length > 7) return null;
+    groups = [...leftArr, ...new Array(8 - leftArr.length - rightArr.length).fill("0"), ...rightArr];
+  } else {
+    groups = text.split(":");
+    if (groups.length !== 8) return null;
+  }
+  return groups.every(isGroup) ? groups.map((g) => parseInt(g, 16)) : null;
+}
+
+function isValidIPv6(value) {
+  return parseIPv6Groups(value) !== null;
+}
+
+function canonicalizeIp(value) {
+  if (typeof value !== "string") return null;
+  if (isValidIPv4(value.trim())) return value.trim();
+  const groups = parseIPv6Groups(value);
+  return groups ? groups.map((g) => g.toString(16)).join(":") : null;
+}
+
+function canonicalIpOrLower(value) {
+  const ip = canonicalizeIp(value);
+  return ip || (typeof value === "string" ? value.trim().toLowerCase() : "");
+}
+
 const VOLATILE_NODE_FIELDS = new Set([
-  "name",
-  "subName",
-  "qc",
-  "keyrk",
-  "keyoutld",
-  "keyinsp",
-  "keyinipapi",
+  "name", "id", "subName", "_subName", "_subDisplayName", "_collectionName", "_collectionDisplayName",
+  "qc", "keyrk", "keyoutld", "keyinsp", "keyinipapi", "_origIdx",
 ]);
 
 function stableSerialize(value) {
   if (Array.isArray(value)) return "[" + value.map(stableSerialize).join(",") + "]";
   if (value && typeof value === "object") {
-    const keys = Object.keys(value)
-      .filter((key) => !VOLATILE_NODE_FIELDS.has(key) && value[key] !== undefined)
-      .sort();
+    const keys = Object.keys(value).filter((key) => !VOLATILE_NODE_FIELDS.has(key) && value[key] !== undefined).sort();
     return "{" + keys.map((key) => JSON.stringify(key) + ":" + stableSerialize(value[key])).join(",") + "}";
   }
   return JSON.stringify(value);
 }
 
-const landingKeyCache = new WeakMap();
-
-function getLandingKey(node) {
-  let key = landingKeyCache.get(node);
+function getLandingKey(state, node) {
+  let key = state.landingKeyCache.get(node);
   if (key === undefined) {
-    key = memoMD5("ld2-" + stableSerialize(node));
-    landingKeyCache.set(node, key);
+    const copy = { ...node };
+    const canonicalServer = canonicalizeIp(copy.server);
+    if (canonicalServer) copy.server = canonicalServer;
+    key = md5Utf8("ld3-" + stableSerialize(copy));
+    state.landingKeyCache.set(node, key);
   }
   return key;
-}
-
-function getAliKey(host) {
-  return memoMD5("al-" + host);
-}
-
-function getSpecKey(ip) {
-  return memoMD5("sc-" + ip);
-}
-
-function getEntryKey(ip) {
-  return memoMD5("ia-" + ip);
-}
-
-async function cachedQuery({ cache, cacheKey, timeoutLabel, request, parse }) {
-  if (cache.has(cacheKey)) return cache.get(cacheKey);
-  const cached = scriptResourceCache.get(cacheKey);
-  if (cached) {
-    apiRead++;
-    return cached;
-  }
-  const pending = (async () => {
-    if (cd < 1 && onen) throw new Error("cache-miss");
-    const response = await withTimeout($.http.get(request()), timeout, timeoutLabel);
-    const data = parse(JSON.parse(response.body));
-    scriptResourceCache.set(cacheKey, data);
-    apiWrite++;
-    return data;
-  })();
-  cache.set(cacheKey, pending);
-  return pending;
-}
-
-async function resolveHost(host) {
-  if (IPV4_PATTERN.test(host) || IPV6_PATTERN.test(host)) return host;
-  return cachedQuery({
-    cache: aliCache,
-    cacheKey: getAliKey(host),
-    timeoutLabel: "timeout-AliD",
-    request() {
-      const dnsServer = ALI_DNS[Math.random() < 0.5 ? 0 : 1];
-      return { url: `https://${dnsServer}/resolve?name=${host}&type=A&short=1` };
-    },
-    parse(resdata) {
-      return resdata.length > 0 ? resdata[0] : "keyn";
-    },
-  });
-}
-
-async function queryLanding(node) {
-  return cachedQuery({
-    cache: landingCache,
-    cacheKey: getLandingKey(node),
-    timeoutLabel: "timeout-OUTIA",
-    request() {
-      const policy = ProxyUtils.produce([node], TARGET);
-      return { url: IPWHO_URL + "?lang=zh-CN", node: policy, "policy-descriptor": policy };
-    },
-    parse(raw) {
-      if (!raw.success) throw new Error(raw.message || "ipwho.is error");
-      return {
-        country: raw.country,
-        countryCode: raw.country_code,
-        city: raw.city,
-        query: raw.ip,
-        isp: (raw.connection && raw.connection.isp) || "",
-        regionName: raw.region,
-      };
-    },
-  });
-}
-
-async function querySpec(ip) {
-  return cachedQuery({
-    cache: specCache,
-    cacheKey: getSpecKey(ip),
-    timeoutLabel: "timeout-SPEC",
-    request() {
-      return { url: SPEEDTEST_URL + ip };
-    },
-    parse(resdata) {
-      delog(resdata);
-      if (!resdata.data) throw new Error(resdata.message);
-      const { country, province, city, isp, ip: resolvedIp, countryCode } = resdata.data;
-      delog("写入");
-      return { country, regionName: province, city, isp, ip: resolvedIp, countryCode };
-    },
-  });
-}
-
-async function queryEntry(ip) {
-  const url = IPWHO_URL + encodeURIComponent(ip) + "?lang=zh-CN";
-  return cachedQuery({
-    cache: entryCache,
-    cacheKey: getEntryKey(ip),
-    timeoutLabel: "timeout-INIA",
-    request() {
-      return { url };
-    },
-    parse(raw) {
-      if (!raw.success) throw new Error(raw.message || "ipwho.is error");
-      return {
-        country: raw.country,
-        city: raw.city,
-        query: raw.ip,
-        regionName: raw.region,
-        countryCode: raw.country_code,
-      };
-    },
-  });
 }

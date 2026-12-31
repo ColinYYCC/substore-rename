@@ -1,203 +1,105 @@
 /*
-V2 试用版（基于 NodeRename.js 修改，原文件未动）：
-1. 滚动补位：最多 bs 个节点同时处理，完成一个立刻补下一个，不再整批等待；去掉批与批之间的随机等待。
-2. 收敛重试：单次查询默认超时 1000ms，可用 timeout 参数自行调整（传多少用多少）；失败不重试；去掉失败节点整批重跑的轮次。
-3. 接口替换：入口/落地查询从只能走 HTTP 的 ip-api.com 换成 HTTPS 的 ipwho.is（支持中文 zh-CN，能查任意 IP 和自己），HTTPS 经节点访问不易被拦；国内入口运营商查询仍用原来的 api-v3.speedtest.cn。
-注意：此脚本仅支持Surge和Loon
+V2 节点处理器（基于真实 Loon 2.46.2 生产环境实测修订）：
+1. 滚动并发：最多 bs 个节点同时处理，完成一个补下一个；每次 HTTP 请求同时设置原生 timeout，超时由系统断开底层连接。
+2. 失败不丢节点：落地、DNS、国内运营商或入口归属接口任何一项超时/失败，只影响名称细化，节点本身保留原名，绝不因查询失败从订阅删除。
+3. 数据源实测选型：
+   - 落地归属经代理节点访问：http://ip-api.com（精简返回字段，真机实测成功率与速度远优于经节点访问 ipwho.is）。
+   - 国内入口运营商/省市：api-v3.speedtest.cn（仅在开启入口参数时查询，用 countryCode==="CN" 判大陆入口）。
+   - 非大陆入口与 IPv6 入口归属：ipwho.is（HTTPS 直连查询指定 IP，不经节点）。
+   - 域名解析：223.5.5.5 / 223.6.6.6（失败回退原域名继续处理）。
+4. 缓存安全：复用官方 scriptResourceCache 读写格式，运行期间在内存累积，结束统一只落盘一次；传 h/min 才指定 TTL，否则沿用官方设置；绝不写全局 TTL 键、绝不自动清空共享缓存。
+注意：此脚本仅支持 Surge 和 Loon
 符号：🅳电信 🅻联通 🆈移动 🅶广电 🅲公司 🆉直连 🆇境外 🎮游戏
-接口：入口/落地归属地查询[ipwho.is]，国内入口运营商查询[api-v3.speedtest.cn]，域名解析[223.5.5.5/223.6.6.6]
-功能：根据接口返回的真实结果，重新对节点命名。添加入口城市、落地国家或地区、国内运营商信息，并对这些数据做持久化缓存（48小时有效期），减少API请求次数，提高运行效率。
-异常：如遇问题，Loon可以进入[配置]→[持久化缓存]→[删除指定数据]→输入Key[sub-store-cached-script-resource][sub-store-nodes][sub-store-proxies]并删除缓存。Surge需要进入[脚本编辑器]→左下角[设置]→[$persistentStore]→[sub-store-cached-script-resource][sub-store-nodes][sub-store-proxies]删除缓存数据。
 原作者：@Key @奶茶姐 @小一 @可莉🅥
 V2 修改：ColinYYCC
-用法：Sub-Store脚本操作里添加，缓存默认48小时。
-日期：2026-12-30
-示例：https://raw.githubusercontent.com/ColinYYCC/Network-Tool/main/Resource/Scrpit/Sub-Store/NodeRenameV2.js#bs=10&timeout=2000&cd=2000&iisp&flag&city&fgf=→&name=[方括号内填写你的机场名称]
+用法：Sub-Store 脚本操作中添加，支持链接参数或内联参数。
+日期：2026-12-31
+参数写法示例：#bs=20&timeout=5000（链接 # 后的键值对按官方规则解析：无值参数为 true，值均为字符串）
 ----------------
-以下是此脚本支持的参数，必须以"#"开头，多个参数使用"&"连接，参考上述地址为例使用参数；
-无参数时的节点命名格式: "美国 01"，如果[入口IP或国家]或[落地IP或国家]一样则为 "直连 德国 01"；
-首次运行或者在没有缓存的情况下会通知进度。
+以下是支持的参数：
+无参数时节点命名为落地名称加序号，如 "美国 01"、"香港 01"；大陆落地用城市名，台湾统一显示 "台湾"。
+同名节点按名称分组加 01/02… 序号；查询失败未改名的节点保留原名且不参与彼此去重（不丢节点）。
+首次运行（缓存命中未过半）会通知开始与结束；节点数 >=10 时在约 50% 进度额外通知一次；开启 offtz 后不发任何通知。
 
 # 入口参数
-[iisp]      增加入口运营商或者直连标识；
+[iisp]      增加入口运营商或直连标识；
 [city]      增加入口城市文字标识；
 [sheng]     增加入口省份文字标识；
-[yuan]      为境外入口添加真实的入口属地标识，当未配置此此参数时，则将境外入口统一标记为[境外]，默认未配置此参数；
-[inflag]    增加入口国家或地区的旗帜标识，默认无此参数；
+[yuan]      境外入口显示真实入口属地（未开启时统一标为“境外”）；
+[inflag]    增加入口国家或地区旗帜（直连节点取落地旗帜）；
 
 # 落地参数
-[yisp]      显示落地详细运营商名称；
-[yw]        落地归属地使用英文缩写标识，当使用此参数时，落地属地的标识将以英文缩写输出；
-[xy]        填写此参数将禁用落地查询，仅查询入口。当开启[yisp]、[yw]或[flag]参数后[xy]参数无效;
+[yisp]      显示落地运营商名称；
+[yw]        落地归属地使用英文国家码（如 US、JP）；
+[xy]        仅查入口并保留原名拼接；若同时开启 yisp/yw/flag 仍会查落地，但保留节点与拼接原名逻辑仍生效；
 
 # 图标参数
-[game]      增加游戏节点标识；
-[flag]      增加落地国家或地区的旗帜标识，默认无此参数；
-[bl]        保留倍率标识；
-[snone]     清理某地区内只有一个节点的序号；
+[game]      节点原名含 game/游戏 时增加游戏标识；
+[flag]      增加落地旗帜；与入口参数组合时也影响入口图标与游戏图标；
+[bl]        保留倍率标识（0 倍或 1 倍不显示）；
+[snone]     某组只有 1 个节点时去掉序号；
 
 # 分隔符参数
-[fgf=]      设置入口和落地之间的分隔符，默认为空格；
-[sn=]       设置国家与序号之间的分隔符，默认为空格；
-[name=]     为节点添加机场名称前缀；
+[fgf=]      入口和落地之间的分隔符，默认空格；传 fgf=（空值）表示空字符串；
+[sn=]       名称与序号/倍率之间的分隔符，默认空格；
+[name=]     机场名称前缀；
 
 # 通知参数
-[offtz]     关闭脚本通知；
+[offtz]     关闭全部脚本通知（true 开启，false/"false"/"0" 关闭）；
 
 # 解析参数
-[dnsjx]     将节点域名解析为IP，普通用户不建议使用；
+[dnsjx]     把节点域名解析为 IPv4/IPv6 后写回 server（解析失败保留原 server 不动）；
 
 # 逻辑参数
-[bs=]       同时处理的节点数（并发数），完成一个立即补下一个；建议 10 左右，并发太高容易请求排队超时；
+[bs=]       并发数，默认 10，范围 1～100，非法值回退 10；
 
 # 缓存参数
-[h=]        节点缓存有效期，单位小时，时间参数只能二选一，Loon用户不需填写要此参数，请进入Sub-Store插件的配置界面自定义缓存有效期；
-[min=]      节点缓存有效期，单位分钟，时间参数只能二选一，Loon用户不需填写要此参数，请进入Sub-Store插件的配置界面自定义缓存有效期；
+[h=]        缓存有效期（小时，正数）；与 min 同时传入优先 min；不传则沿用 Sub-Store 官方缓存 TTL；
+[min=]      缓存有效期（分钟，正数）；同上；
 
 # 超时参数
-[timeout=]  单次接口请求超时，默认 1000ms，可用参数自行调整（传多少用多少），失败不重试；
-[cd=]       缓存命中过半时的未命中节点处理方式：默认 0 = 只读缓存，未命中的节点直接丢弃不查询；
-            设为 >= 1 时（如 460），未命中的节点会继续查询，单次超时用该值（毫秒）；
+[timeout=]  单次接口请求超时（毫秒），默认 5000（真机实测经节点落地查询多在 2～4.5 秒返回），传多少用多少，失败不重试；
+[cd=]       缓存命中过半时未命中节点的处理：默认 0 表示仍按正常 timeout 查询；
+            设为 >=1（如 460）时，缓存命中过半后未命中节点改用该毫秒值作为单次超时（更快失败但始终保留节点）；
 
 # 其他参数
-[debug]     调试日志，普通用户不建议使用。
+[debug]     调试日志，默认关闭。
 */
 const SUB_STORE_SCHEMA = {
   title: "节点处理器",
-  description: "根据接口返回的真实结果，重新对节点命名/去重。 如：入口/落地详细地区信息",
+  description: "根据接口返回的真实结果重命名节点；查询超时或失败保留原名，不丢节点。",
   scope: ["Surge", "Loon"],
   author: "@Key @奶茶姐 @小一 @可莉, ColinYYCC",
-  updateTime: "2023-11-11 18:26:00",
-  version: "1.2.2",
+  updateTime: "2026-12-31 16:00:00",
+  version: "1.4.0",
   params: {
-    flag: {
-      datatype: "boolean",
-      description: "增加落地国家或地区的旗帜标识，默认无此参数",
-      defaultValue: false,
-    },
-    inflag:{
-      datatype: "boolean",
-      description: "增加入口国家或地区的旗帜标识，默认无此参数",
-      defaultValue: false,
-    },
-    xy: {
-      datatype: "boolean",
-      description: "关闭落地查询，仅查询入口；开启 yisp || yw || flag 参数后 xy 参数无效",
-      defaultValue: false,
-    },
-    iisp: {
-      datatype: "boolean",
-      description: "增加入口运营商或者直连标识",
-      defaultValue: false,
-    },
-    city: {
-      datatype: "boolean",
-      description: "增加入口城市文字标识",
-      defaultValue: false,
-    },
-    sheng: {
-      datatype: "boolean",
-      description: "增加入口省份文字标识",
-      defaultValue: false,
-    },
-    yuan: {
-      datatype: "boolean",
-      description:
-        "为境外入口添加真实的入口属地标识，当未配置此此参数时，则将境外入口统一标记为[境外]，默认未配置此参数",
-      defaultValue: false,
-    },
-    yisp: {
-      datatype: "boolean",
-      description: "显示落地详细运营商名称",
-      defaultValue: false,
-    },
-    yw: {
-      datatype: "boolean",
-      description:
-        "落地归属地使用英文缩写标识，不建议与其他入口参数配合使用，因为其他参数API没有返回英文",
-      defaultValue: false,
-    },
-    game: {
-      datatype: "boolean",
-      description: "增加游戏节点标识",
-      defaultValue: false,
-    },
-    bl: {
-      datatype: "boolean",
-      description: "保留倍率标识",
-      defaultValue: false,
-    },
-    snone: {
-      datatype: "boolean",
-      description: "清理某地区内只有一个节点的序号",
-      defaultValue: false,
-    },
-    offtz: {
-      datatype: "boolean",
-      description: "关闭脚本通知",
-      defaultValue: false,
-    },
-    dnsjx: {
-      datatype: "boolean",
-      description: "将节点域名解析为IP, 普通用户不建议使用",
-      defaultValue: false,
-    },
-    debug: {
-      datatype: "boolean",
-      description: "调试日志，普通用户不建议使用",
-      defaultValue: false,
-    },
-    fgf: {
-      datatype: "string",
-      description: "设置入口和落地之间的分隔符，默认为空格",
-      defaultValue: " ",
-    },
-    sn: {
-      datatype: "string",
-      description: "设置国家与序号之间的分隔符，默认为空格",
-      defaultValue: " ",
-    },
-    name: {
-      datatype: "string",
-      description: "为节点添加机场名称前缀",
-      defaultValue: "",
-    },
-    timeout: {
-      datatype: "number",
-      description:
-        "单次接口请求超时，默认 1000ms，可用参数自行调整（传多少用多少），失败不重试",
-      defaultValue: 1000,
-    },
-    cd: {
-      datatype: "number",
-      description:
-        "缓存命中过半时未命中节点的处理：默认 0 只读缓存、未命中直接丢弃；设为 >= 1（如 460）则继续查询，单次超时用该值",
-      defaultValue: 0,
-    },
-    bs: {
-      datatype: "number",
-      description:
-        "同时处理的节点数（并发数），完成一个立即补下一个；建议 10 左右，并发太高容易请求排队超时",
-      defaultValue: 10,
-    },
-    h: {
-      datatype: "number",
-      description:
-        "节点缓存有效期，单位小时，时间参数只能二选一，Loon用户不需填写要此参数，请进入Sub-Store插件的配置界面自定义缓存有效期",
-      defaultValue: "",
-    },
-    min: {
-      datatype: "number",
-      description:
-        "节点缓存有效期，单位分钟，时间参数只能二选一，Loon用户不需填写要此参数，请进入Sub-Store插件的配置界面自定义缓存有效期",
-      defaultValue: "",
-    },
+    flag: { datatype: "boolean", description: "增加落地旗帜；与入口参数组合时也影响部分入口/游戏图标", defaultValue: false },
+    inflag: { datatype: "boolean", description: "增加入口国家或地区的旗帜标识", defaultValue: false },
+    xy: { datatype: "boolean", description: "默认仅查入口并保留原名拼接；开启 yisp/yw/flag 仍查落地但 xy 拼接保留逻辑仍生效", defaultValue: false },
+    iisp: { datatype: "boolean", description: "增加入口运营商或者直连标识", defaultValue: false },
+    city: { datatype: "boolean", description: "增加入口城市文字标识", defaultValue: false },
+    sheng: { datatype: "boolean", description: "增加入口省份文字标识", defaultValue: false },
+    yuan: { datatype: "boolean", description: "为境外入口添加真实的入口属地标识，未配置时统一标记为[境外]", defaultValue: false },
+    yisp: { datatype: "boolean", description: "显示落地详细运营商名称", defaultValue: false },
+    yw: { datatype: "boolean", description: "落地归属地使用英文国家码标识", defaultValue: false },
+    game: { datatype: "boolean", description: "增加游戏节点标识", defaultValue: false },
+    bl: { datatype: "boolean", description: "保留倍率标识（0 和 1 除外）", defaultValue: false },
+    snone: { datatype: "boolean", description: "清理某地区内只有一个节点的序号", defaultValue: false },
+    offtz: { datatype: "boolean", description: "关闭脚本全部通知", defaultValue: false },
+    dnsjx: { datatype: "boolean", description: "将节点域名解析为 IP 写回 server，失败保留原 server", defaultValue: false },
+    debug: { datatype: "boolean", description: "调试日志，普通用户不建议使用", defaultValue: false },
+    fgf: { datatype: "string", description: "入口和落地之间的分隔符，默认空格", defaultValue: " " },
+    sn: { datatype: "string", description: "国家与序号之间的分隔符，默认空格", defaultValue: " " },
+    name: { datatype: "string", description: "为节点添加机场名称前缀", defaultValue: "" },
+    timeout: { datatype: "number", description: "单次接口请求超时（毫秒），默认 5000，传多少用多少，失败不重试不丢节点", defaultValue: 5000 },
+    cd: { datatype: "number", description: "缓存命中过半时未命中节点查询超时：默认 0 沿用 timeout；>=1 时按该毫秒值快速查询", defaultValue: 0 },
+    bs: { datatype: "number", description: "并发数，默认 10，范围 1～100，非法值回退 10", defaultValue: 10 },
+    h: { datatype: "number", description: "节点缓存有效期（小时，正数），与 min 同传优先 min，不传沿用官方设置", defaultValue: "" },
+    min: { datatype: "number", description: "节点缓存有效期（分钟，正数），与 h 同传优先 min，不传沿用官方设置", defaultValue: "" },
   },
 };
 
-
-
-// ===== 优化候选实现（由 analysis/build-candidate.mjs 生成，请改 optimized-src 而不是本文件） =====
+// ===== 实现部分（由 analysis/build-candidate.mjs 从 optimized-src 生成；请改分片后重新生成） =====
 
 // ===== md5.js =====
 // 内嵌 MD5 压缩实现（与原脚本同一份，仅作为缓存键哈希使用；长行保持原样）。
@@ -205,107 +107,180 @@ var MD5=function(e){var t=M(V(Y(X(e),8*e.length)));return t.toLowerCase()};funct
 
 
 // ===== runtime.js =====
-// 参数、常量、缓存与四类接口请求。所有接口请求走同一个辅助函数，避免四份重复模板。
+// 常量、参数解析与校验、UTF-8 MD5、IP 规范化与每次运行独立的状态。
 const $ = $substore;
-const args = $arguments;
-const { isLoon, isSurge } = $substore.env;
+const args = $arguments || {};
+const { isLoon, isSurge } = $substore.env || {};
 const TARGET = isLoon ? "Loon" : isSurge ? "Surge" : undefined;
 
-const EXPIRATION_KEY = "#sub-store-csr-expiration-time";
-const SUBSTORE_CACHE_KEY = "#sub-store-cached-script-resource";
-const NULL_VALUE_KEY = "#SubStoreNullvalue";
-const LOON_TTL_KEY = "#节点缓存有效期";
 const IPWHO_URL = "https://ipwho.is/";
 const SPEEDTEST_URL = "https://api-v3.speedtest.cn/ip?ip=";
+const IP_API_LANDING_URL = "http://ip-api.com/json/?lang=zh-CN&fields=status,query,country,countryCode,city,regionName,isp";
 const ALI_DNS = ["223.5.5.5", "223.6.6.6"];
 
-const DEFAULT_TIMEOUT_MS = 1000;
+const DEFAULT_TIMEOUT_MS = 5000;
 const DEFAULT_CONCURRENCY = 10;
-const DEFAULT_CACHE_MS = 1728e5;
+const MAX_CONCURRENCY = 100;
+const MAX_TIMER_MS = 2147483647;
+// 落地失败短期负缓存 10 分钟：防止不可达节点每次刷新都拖满超时；到期自动重试，不受 h/min 影响。
+const LANDING_NEG_TTL_MS = 6e5;
 
-const LOON_TTL_TABLE = {
-  "1分钟": 6e4,
-  "5分钟": 3e5,
-  "10分钟": 6e5,
-  "30分钟": 18e5,
-  "1小时": 36e5,
-  "2小时": 72e5,
-  "3小时": 108e5,
-  "6小时": 216e5,
-  "12小时": 432e5,
-  "24小时": 864e5,
-  "48小时": 1728e5,
-  "72小时": 2592e5,
-  参数传入: "cacheTtlMs",
-};
-
-const IPV4_PATTERN = /^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/;
-const IPV6_PATTERN = /^([0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}$/;
 const ISP_ICONS = { 电信: "🅳", 联通: "🅻", 移动: "🆈", 广电: "🅶" };
 const GAME_PATTERN = /game|游戏/i;
-const RATE_PATTERN = /((倍率|X|x|×)\D?((\d\.)?\d+)\D?)|((\d\.)?\d+)(倍|X|x|×)/;
+const RATE_PATTERNS = [
+  /倍率\s*(\d+(?:\.\d+)?)/,
+  /(\d+(?:\.\d+)?)\s*倍/,
+  /(?:^|[^A-Za-z0-9])(?:[Xx×])\s*(\d+(?:\.\d+)?)(?![\d.])(?!\s*[GgMmKkTt])/,
+  /(\d+(?:\.\d+)?)\s*[Xx×](?![A-Za-z0-9])/,
+];
 
-// 与原脚本保持一致的参数语义：只有显式提供的非空字符串才解码。
-const FGF = args.fgf == null ? " " : decodeURI(args.fgf);
-const FGFS = FGF;
-const XHFGF = args.sn == null ? " " : decodeURI(args.sn);
-const FIRST_NAME = args.name ? decodeURI(args.name) : "";
-const {
-  yw,
-  bl,
-  iisp,
-  xy,
-  yisp,
-  city,
-  flag,
-  inflag,
-  game,
-  yuan,
-  sheng,
-  offtz,
-  snone: numone,
-} = args;
-const dns = args.dnsjx;
-const debug = args.debug;
-
-const minArg = args.min ? decodeURI(args.min) : "";
-const hourArg = args.h ? decodeURI(args.h) : "";
-let cacheTtlMs = DEFAULT_CACHE_MS;
-let ttlCustomized = false;
-if (minArg !== "") {
-  ttlCustomized = true;
-  cacheTtlMs = parseInt(minArg, 10) * 6e4;
-} else if (hourArg !== "") {
-  ttlCustomized = true;
-  cacheTtlMs = parseInt(hourArg, 10) * 36e5;
+function safeDecodeParam(value) {
+  const text = String(value);
+  try { return decodeURI(text); } catch { return text; }
 }
-$.write(JSON.stringify(cacheTtlMs), EXPIRATION_KEY);
-const cachedExpiration = $.read(EXPIRATION_KEY);
 
-let cd = args.cd ? args.cd : 0;
-let timeout = args.timeout ? args.timeout : DEFAULT_TIMEOUT_MS;
-let onen = false;
+function toBool(value) {
+  return value === true || value === "true" || value === 1 || value === "1";
+}
 
-let apiRead = 0;
-let apiWrite = 0;
+// 链接参数里无值写法（如 fgf=）会被官方解析成布尔 true：字符串参数遇 true 视为空字符串。
+function toStringParam(value, fallback) {
+  if (value === undefined || value === null) return fallback;
+  if (typeof value === "boolean") return "";
+  return safeDecodeParam(String(value));
+}
 
-const landingCache = new Map();
-const aliCache = new Map();
-const specCache = new Map();
-const entryCache = new Map();
-const md5Memo = new Map();
+function toFiniteNumber(value) {
+  if (value === null || value === undefined || value === "" || typeof value === "boolean") return NaN;
+  return Number(value);
+}
 
-function memoMD5(input) {
-  let digest = md5Memo.get(input);
+const paramWarnings = [];
+function readBoundedNumber(value, fallback, min, max, label) {
+  if (value === undefined || value === null || value === "") return fallback;
+  const number = toFiniteNumber(value);
+  if (!Number.isFinite(number) || number < min || number > max) {
+    paramWarnings.push(`${label} 参数无效，已使用默认值 ${fallback}`);
+    return fallback;
+  }
+  return number;
+}
+
+function readDurationMs(value, unitMs, label) {
+  if (value === undefined || value === null || value === "") return null;
+  const number = toFiniteNumber(value);
+  if (!Number.isFinite(number) || number <= 0 || number * unitMs > MAX_TIMER_MS) {
+    paramWarnings.push(`${label} 参数无效，已忽略`);
+    return null;
+  }
+  return number * unitMs;
+}
+
+function readConcurrency(value) {
+  if (value === undefined || value === null || value === "") return DEFAULT_CONCURRENCY;
+  const number = toFiniteNumber(value);
+  if (!Number.isFinite(number) || number < 1) {
+    paramWarnings.push(`bs 参数无效，已使用默认并发 ${DEFAULT_CONCURRENCY}`);
+    return DEFAULT_CONCURRENCY;
+  }
+  const integer = Math.floor(number);
+  if (integer > MAX_CONCURRENCY) {
+    paramWarnings.push(`bs 超过上限 ${MAX_CONCURRENCY}，已按 ${MAX_CONCURRENCY} 处理`);
+    return MAX_CONCURRENCY;
+  }
+  return integer;
+}
+
+const FGF = toStringParam(args.fgf, " ");
+const XHFGF = toStringParam(args.sn, " ");
+const FIRST_NAME = toStringParam(args.name, "");
+const yw = toBool(args.yw), bl = toBool(args.bl), iisp = toBool(args.iisp), xy = toBool(args.xy);
+const yisp = toBool(args.yisp), city = toBool(args.city), flag = toBool(args.flag), inflag = toBool(args.inflag);
+const game = toBool(args.game), yuan = toBool(args.yuan), sheng = toBool(args.sheng), offtz = toBool(args.offtz);
+const numone = toBool(args.snone), dns = toBool(args.dnsjx), debug = toBool(args.debug);
+
+const minRaw = toStringParam(args.min, "");
+const hourRaw = toStringParam(args.h, "");
+const minMs = readDurationMs(minRaw, 6e4, "min");
+const hourMs = readDurationMs(hourRaw, 36e5, "h");
+if (minRaw !== "" && hourRaw !== "") paramWarnings.push("h 与 min 同时传入，优先使用 min（若 min 无效则使用 h）");
+// 仅在用户显式传入合法 h/min 时指定 TTL；否则传 undefined 让官方 set 使用官方设置。
+const customCacheTtlMs = minMs !== null ? minMs : (hourMs !== null ? hourMs : null);
+
+const INITIAL_CD = readBoundedNumber(args.cd, 0, 0, MAX_TIMER_MS, "cd");
+const INITIAL_TIMEOUT = readBoundedNumber(args.timeout, DEFAULT_TIMEOUT_MS, 1, MAX_TIMER_MS, "timeout");
+const INITIAL_CONCURRENCY = readConcurrency(args.bs);
+
+function hasScriptCache() {
+  return typeof scriptResourceCache !== "undefined" && scriptResourceCache !== null;
+}
+
+// 每次 operator 调用独立的状态与缓存 Map，避免跨次/并发调用互相污染。
+function createRunState() {
+  const batchCacheThis = { _persist() {} };
+  Object.defineProperty(batchCacheThis, "resourceCache", {
+    get() { return hasScriptCache() ? scriptResourceCache.resourceCache : undefined; },
+  });
+  return {
+    cd: INITIAL_CD,
+    timeout: INITIAL_TIMEOUT,
+    onen: false,
+    apiRead: 0,
+    apiWrite: 0,
+    cacheDirty: false,
+    cacheTtlMs: customCacheTtlMs,
+    batchCacheThis,
+    landingCache: new Map(),
+    negLandingMem: new Set(),
+    aliCache: new Map(),
+    specCache: new Map(),
+    entryCache: new Map(),
+    landingKeyCache: new WeakMap(),
+    md5Memo: new Map(),
+  };
+}
+
+function utf8ToBinaryString(text) {
+  const str = String(text);
+  if (typeof TextEncoder !== "undefined") {
+    const bytes = new TextEncoder().encode(str);
+    let out = "";
+    for (let i = 0; i < bytes.length; i += 8192) {
+      out += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
+    }
+    return out;
+  }
+  let out = "";
+  for (let i = 0; i < str.length; i++) {
+    let code = str.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff && i + 1 < str.length) {
+      const low = str.charCodeAt(i + 1);
+      if (low >= 0xdc00 && low <= 0xdfff) { code = 0x10000 + ((code - 0xd800) << 10) + (low - 0xdc00); i++; }
+    }
+    if (code < 0x80) out += String.fromCharCode(code);
+    else if (code < 0x800) out += String.fromCharCode(0xc0 | (code >> 6), 0x80 | (code & 0x3f));
+    else if (code < 0x10000) out += String.fromCharCode(0xe0 | (code >> 12), 0x80 | ((code >> 6) & 0x3f), 0x80 | (code & 0x3f));
+    else out += String.fromCharCode(0xf0 | (code >> 18), 0x80 | ((code >> 12) & 0x3f), 0x80 | ((code >> 6) & 0x3f), 0x80 | (code & 0x3f));
+  }
+  return out;
+}
+
+// 原 MD5 按 charCode & 255 取字节，先转 UTF-8 字节串即可避免非 ASCII 截断碰撞；纯 ASCII 哈希保持不变。
+function md5Utf8(text) {
+  return MD5(utf8ToBinaryString(text));
+}
+
+function memoMD5(state, input) {
+  let digest = state.md5Memo.get(input);
   if (digest === undefined) {
-    digest = MD5(input);
-    md5Memo.set(input, digest);
+    digest = md5Utf8(input);
+    state.md5Memo.set(input, digest);
   }
   return digest;
 }
 
 function delog(...parts) {
-  if (debug) console.log("[节点处理器] :" + parts);
+  if (debug) console.log("[节点处理器] :" + parts.join(" "));
 }
 
 function withTimeout(promise, ms, label) {
@@ -313,156 +288,291 @@ function withTimeout(promise, ms, label) {
   return new Promise((resolve, reject) => {
     timer = setTimeout(() => reject(new Error(label)), ms);
     promise.then(
-      (value) => {
-        clearTimeout(timer);
-        resolve(value);
-      },
-      (error) => {
-        clearTimeout(timer);
-        reject(error);
-      }
+      (value) => { clearTimeout(timer); resolve(value); },
+      (error) => { clearTimeout(timer); reject(error); }
     );
   });
 }
 
-// 落地缓存按“完整节点身份”区分，只排除展示名与运行期临时字段，避免同 server:port 的不同线路串数据。
+function isValidIPv4(value) {
+  if (typeof value !== "string") return false;
+  const parts = value.split(".");
+  return parts.length === 4 && parts.every((part) => /^\d{1,3}$/.test(part) && Number(part) <= 255);
+}
+
+function parseIPv6Groups(value) {
+  if (typeof value !== "string") return null;
+  let text = value.trim();
+  const bracket = text.match(/^\[(.+)\]$/);
+  if (bracket) text = bracket[1];
+  if (!text.includes(":")) return null;
+  const zoneIdx = text.indexOf("%");
+  if (zoneIdx !== -1) {
+    if (zoneIdx === text.length - 1) return null;
+    text = text.slice(0, zoneIdx);
+  }
+  text = text.toLowerCase();
+  if ((text.match(/::/g) || []).length > 1) return null;
+  if (text.includes(".")) {
+    const lastColon = text.lastIndexOf(":");
+    const tail = lastColon === -1 ? text : text.slice(lastColon + 1);
+    if (!isValidIPv4(tail)) return null;
+    const o = tail.split(".").map(Number);
+    text = (lastColon === -1 ? "" : text.slice(0, lastColon + 1)) + (((o[0] << 8) | o[1]).toString(16)) + ":" + (((o[2] << 8) | o[3]).toString(16));
+  }
+  const isGroup = (g) => /^[0-9a-f]{1,4}$/.test(g);
+  let groups;
+  if (text.includes("::")) {
+    const [left, right] = text.split("::");
+    const leftArr = left ? left.split(":") : [];
+    const rightArr = right ? right.split(":") : [];
+    if (leftArr.length + rightArr.length > 7) return null;
+    groups = [...leftArr, ...new Array(8 - leftArr.length - rightArr.length).fill("0"), ...rightArr];
+  } else {
+    groups = text.split(":");
+    if (groups.length !== 8) return null;
+  }
+  return groups.every(isGroup) ? groups.map((g) => parseInt(g, 16)) : null;
+}
+
+function isValidIPv6(value) {
+  return parseIPv6Groups(value) !== null;
+}
+
+function canonicalizeIp(value) {
+  if (typeof value !== "string") return null;
+  if (isValidIPv4(value.trim())) return value.trim();
+  const groups = parseIPv6Groups(value);
+  return groups ? groups.map((g) => g.toString(16)).join(":") : null;
+}
+
+function canonicalIpOrLower(value) {
+  const ip = canonicalizeIp(value);
+  return ip || (typeof value === "string" ? value.trim().toLowerCase() : "");
+}
+
 const VOLATILE_NODE_FIELDS = new Set([
-  "name",
-  "subName",
-  "qc",
-  "keyrk",
-  "keyoutld",
-  "keyinsp",
-  "keyinipapi",
+  "name", "id", "subName", "_subName", "_subDisplayName", "_collectionName", "_collectionDisplayName",
+  "qc", "keyrk", "keyoutld", "keyinsp", "keyinipapi", "_origIdx",
 ]);
 
 function stableSerialize(value) {
   if (Array.isArray(value)) return "[" + value.map(stableSerialize).join(",") + "]";
   if (value && typeof value === "object") {
-    const keys = Object.keys(value)
-      .filter((key) => !VOLATILE_NODE_FIELDS.has(key) && value[key] !== undefined)
-      .sort();
+    const keys = Object.keys(value).filter((key) => !VOLATILE_NODE_FIELDS.has(key) && value[key] !== undefined).sort();
     return "{" + keys.map((key) => JSON.stringify(key) + ":" + stableSerialize(value[key])).join(",") + "}";
   }
   return JSON.stringify(value);
 }
 
-const landingKeyCache = new WeakMap();
-
-function getLandingKey(node) {
-  let key = landingKeyCache.get(node);
+function getLandingKey(state, node) {
+  let key = state.landingKeyCache.get(node);
   if (key === undefined) {
-    key = memoMD5("ld2-" + stableSerialize(node));
-    landingKeyCache.set(node, key);
+    const copy = { ...node };
+    const canonicalServer = canonicalizeIp(copy.server);
+    if (canonicalServer) copy.server = canonicalServer;
+    key = md5Utf8("ld3-" + stableSerialize(copy));
+    state.landingKeyCache.set(node, key);
   }
   return key;
 }
 
-function getAliKey(host) {
-  return memoMD5("al-" + host);
+
+// ===== api.js =====
+// 四类接口的缓存读取、批量缓存写入、原生超时请求封装。
+function safeGetCacheItem(key) {
+  if (!hasScriptCache() || typeof scriptResourceCache.get !== "function") return null;
+  try { return scriptResourceCache.get(key); } catch { return null; }
 }
 
-function getSpecKey(ip) {
-  return memoMD5("sc-" + ip);
+function safeGetCacheTime(key) {
+  if (!hasScriptCache() || typeof scriptResourceCache.gettime !== "function") return NaN;
+  try {
+    const value = scriptResourceCache.gettime(key);
+    if (value === null || value === undefined) return NaN;
+    const num = Number(value);
+    return Number.isFinite(num) ? num : NaN;
+  } catch { return NaN; }
 }
 
-function getEntryKey(ip) {
-  return memoMD5("ia-" + ip);
+// 运行结束统一调用一次真实 _persist 落盘；任何异常都不影响节点结果返回。
+function flushScriptCacheOnce(state) {
+  if (!state.cacheDirty) return;
+  state.cacheDirty = false;
+  if (!hasScriptCache() || typeof scriptResourceCache._persist !== "function") return;
+  try { scriptResourceCache._persist(); } catch (error) { delog("缓存统一落盘失败(已忽略): " + (error && error.message)); }
 }
 
-async function cachedQuery({ cache, cacheKey, timeoutLabel, request, parse }) {
+async function cachedQuery(state, { cache, cacheKey, timeoutLabel, timeoutMs, request, parse, isCacheable }) {
   if (cache.has(cacheKey)) return cache.get(cacheKey);
-  const cached = scriptResourceCache.get(cacheKey);
-  if (cached) {
-    apiRead++;
-    return cached;
-  }
   const pending = (async () => {
-    if (cd < 1 && onen) throw new Error("cache-miss");
-    const response = await withTimeout($.http.get(request()), timeout, timeoutLabel);
+    const cached = safeGetCacheItem(cacheKey);
+    if (cached !== null && cached !== undefined && isCacheable(cached)) {
+      state.apiRead++;
+      return cached;
+    }
+    const ms = state.onen && state.cd >= 1 ? state.cd : timeoutMs;
+    const options = request();
+    options.timeout = ms; // 同时交给底层原生超时，让超时请求真正断开，不堆积后台连接
+    const response = await withTimeout($.http.get(options), ms + 200, timeoutLabel);
+    if (response && typeof response.statusCode === "number" && response.statusCode >= 400) {
+      throw new Error(timeoutLabel + "-HTTP-" + response.statusCode);
+    }
     const data = parse(JSON.parse(response.body));
-    scriptResourceCache.set(cacheKey, data);
-    apiWrite++;
+    if (isCacheable(data) && hasScriptCache() && typeof scriptResourceCache.set === "function") {
+      try {
+        // 借用官方 set 写入真实 resourceCache（官方 {time, data} 格式与正确 TTL），跳过每次 set 的整表落盘。
+        scriptResourceCache.set.call(
+          state.batchCacheThis,
+          cacheKey,
+          data,
+          state.cacheTtlMs === null ? undefined : state.cacheTtlMs
+        );
+        state.cacheDirty = true;
+        state.apiWrite++;
+      } catch (error) {
+        delog("写入缓存内存失败(不影响命名): " + (error && error.message));
+      }
+    }
     return data;
   })();
   cache.set(cacheKey, pending);
+  pending.catch(() => {}); // 防止共享 Promise 产生未处理拒绝，原 pending 仍原样返回给调用方
   return pending;
 }
 
-async function resolveHost(host) {
-  if (IPV4_PATTERN.test(host) || IPV6_PATTERN.test(host)) return host;
-  return cachedQuery({
-    cache: aliCache,
-    cacheKey: getAliKey(host),
-    timeoutLabel: "timeout-AliD",
+function isUsableLandingData(data) {
+  return Boolean(
+    data && typeof data === "object" &&
+    typeof data.country === "string" && data.country.trim() !== "" &&
+    typeof data.countryCode === "string" && /^[A-Za-z]{2}$/.test(data.countryCode) &&
+    typeof data.query === "string" && data.query.trim() !== ""
+  );
+}
+
+function markLandingFailure(state, cacheKey) {
+  state.negLandingMem.add(cacheKey);
+  const negKey = "ng3-" + cacheKey;
+  if (!hasScriptCache() || typeof scriptResourceCache.set !== "function") return;
+  try {
+    scriptResourceCache.set.call(state.batchCacheThis, negKey, 1, LANDING_NEG_TTL_MS);
+    state.cacheDirty = true;
+  } catch (error) { delog("写入负缓存失败(已忽略): " + (error && error.message)); }
+}
+
+async function queryLanding(state, node) {
+  const landingKey = getLandingKey(state, node);
+  const negKey = "ng3-" + landingKey;
+  if (state.negLandingMem.has(landingKey) || safeGetCacheItem(negKey)) {
+    throw new Error("landing-failed-cached");
+  }
+  return cachedQuery(state, {
+    cache: state.landingCache,
+    cacheKey: landingKey,
+    timeoutLabel: "timeout-OUTIA",
+    timeoutMs: state.timeout,
+    isCacheable: isUsableLandingData,
     request() {
-      const dnsServer = ALI_DNS[Math.random() < 0.5 ? 0 : 1];
-      return { url: `https://${dnsServer}/resolve?name=${host}&type=A&short=1` };
+      const policy = ProxyUtils.produce([node], TARGET);
+      if (typeof policy !== "string" || policy.trim() === "") throw new Error("produce-empty");
+      return { url: IP_API_LANDING_URL, node: policy, "policy-descriptor": policy };
     },
-    parse(resdata) {
-      return resdata.length > 0 ? resdata[0] : "keyn";
+    parse(raw) {
+      if (!raw || raw.status !== "success") throw new Error((raw && raw.message) || "ip-api fail");
+      const cc = typeof raw.countryCode === "string" ? raw.countryCode.toUpperCase() : "";
+      if (typeof raw.country !== "string" || raw.country.trim() === "") throw new Error("落地结果缺少 country");
+      if (!/^[A-Z]{2}$/.test(cc)) throw new Error("落地结果缺少有效 countryCode");
+      if (typeof raw.query !== "string" || raw.query.trim() === "") throw new Error("落地结果缺少 ip");
+      return {
+        country: normalizeCountryName(raw.country, cc),
+        countryCode: cc,
+        city: typeof raw.city === "string" ? raw.city : "",
+        query: raw.query.trim(),
+        isp: typeof raw.isp === "string" ? raw.isp : "",
+        regionName: typeof raw.regionName === "string" ? raw.regionName : "",
+      };
     },
+  }).catch((error) => {
+    markLandingFailure(state, landingKey);
+    throw error;
   });
 }
 
-async function queryLanding(node) {
-  return cachedQuery({
-    cache: landingCache,
-    cacheKey: getLandingKey(node),
-    timeoutLabel: "timeout-OUTIA",
-    request() {
-      const policy = ProxyUtils.produce([node], TARGET);
-      return { url: IPWHO_URL + "?lang=zh-CN", node: policy, "policy-descriptor": policy };
-    },
-    parse(raw) {
-      if (!raw.success) throw new Error(raw.message || "ipwho.is error");
+async function resolveHost(state, host) {
+  const literal = canonicalizeIp(host);
+  if (literal) return literal;
+  try {
+    return await cachedQuery(state, {
+      cache: state.aliCache,
+      cacheKey: memoMD5(state, "al-" + host),
+      timeoutLabel: "timeout-AliD",
+      timeoutMs: state.timeout,
+      isCacheable: (value) => isValidIPv4(value),
+      request() {
+        const dnsServer = ALI_DNS[Math.random() < 0.5 ? 0 : 1];
+        return { url: `https://${dnsServer}/resolve?name=${encodeURIComponent(host)}&type=A&short=1` };
+      },
+      parse(resdata) {
+        return Array.isArray(resdata) && typeof resdata[0] === "string" && isValidIPv4(resdata[0]) ? resdata[0] : "keyn";
+      },
+    });
+  } catch (error) {
+    // DNS 失败只回退使用原域名，绝不中断该节点后续落地命名
+    delog(host + " DNS解析未成功，回退原地址: " + (error && error.message));
+    return host;
+  }
+}
+
+async function querySpec(state, ip) {
+  return cachedQuery(state, {
+    cache: state.specCache,
+    cacheKey: memoMD5(state, "sc-" + ip),
+    timeoutLabel: "timeout-SPEC",
+    timeoutMs: state.timeout,
+    isCacheable: (data) => Boolean(data && typeof data === "object" && typeof data.countryCode === "string"),
+    request() { return { url: SPEEDTEST_URL + encodeURIComponent(ip) }; },
+    parse(resdata) {
+      if (!resdata || !resdata.data || typeof resdata.data !== "object") throw new Error((resdata && resdata.message) || "SPEC 返回缺少 data");
+      const d = resdata.data;
+      const cc = typeof d.countryCode === "string" && /^[A-Za-z]{2}$/.test(d.countryCode) ? d.countryCode.toUpperCase() : "";
       return {
-        country: raw.country,
-        countryCode: raw.country_code,
-        city: raw.city,
-        query: raw.ip,
-        isp: (raw.connection && raw.connection.isp) || "",
-        regionName: raw.region,
+        country: typeof d.country === "string" ? d.country : "",
+        regionName: typeof d.province === "string" ? d.province : "",
+        city: typeof d.city === "string" ? d.city : "",
+        isp: typeof d.isp === "string" ? d.isp : "",
+        ip: typeof d.ip === "string" ? d.ip : ip,
+        countryCode: cc,
       };
     },
   });
 }
 
-async function querySpec(ip) {
-  return cachedQuery({
-    cache: specCache,
-    cacheKey: getSpecKey(ip),
-    timeoutLabel: "timeout-SPEC",
-    request() {
-      return { url: SPEEDTEST_URL + ip };
-    },
-    parse(resdata) {
-      delog(resdata);
-      if (!resdata.data) throw new Error(resdata.message);
-      const { country, province, city, isp, ip: resolvedIp, countryCode } = resdata.data;
-      delog("写入");
-      return { country, regionName: province, city, isp, ip: resolvedIp, countryCode };
-    },
-  });
-}
-
-async function queryEntry(ip) {
-  const url = IPWHO_URL + encodeURIComponent(ip) + "?lang=zh-CN";
-  return cachedQuery({
-    cache: entryCache,
-    cacheKey: getEntryKey(ip),
+async function queryEntry(state, ipOrHost) {
+  return cachedQuery(state, {
+    cache: state.entryCache,
+    cacheKey: memoMD5(state, "ia-" + ipOrHost),
     timeoutLabel: "timeout-INIA",
-    request() {
-      return { url };
-    },
+    timeoutMs: state.timeout,
+    isCacheable: (data) => Boolean(
+      data && typeof data === "object" &&
+      typeof data.country === "string" && data.country.trim() !== "" &&
+      typeof data.countryCode === "string" && /^[A-Za-z]{2}$/.test(data.countryCode) &&
+      typeof data.query === "string" && data.query.trim() !== ""
+    ),
+    request() { return { url: IPWHO_URL + encodeURIComponent(ipOrHost) + "?lang=zh-CN" }; },
     parse(raw) {
-      if (!raw.success) throw new Error(raw.message || "ipwho.is error");
+      if (!raw || !raw.success) throw new Error((raw && raw.message) || "ipwho.is error");
+      if (typeof raw.country !== "string" || raw.country.trim() === "") throw new Error("入口结果缺少 country");
+      const cc = typeof raw.country_code === "string" ? raw.country_code.toUpperCase() : "";
+      if (!/^[A-Z]{2}$/.test(cc)) throw new Error("入口结果缺少有效 country_code");
+      if (typeof raw.ip !== "string" || raw.ip.trim() === "") throw new Error("入口结果缺少 ip");
       return {
-        country: raw.country,
-        city: raw.city,
+        country: normalizeCountryName(raw.country, cc),
+        city: typeof raw.city === "string" ? raw.city : "",
         query: raw.ip,
-        regionName: raw.region,
-        countryCode: raw.country_code,
+        regionName: typeof raw.region === "string" ? raw.region : "",
+        countryCode: cc,
+        isp: (raw.connection && typeof raw.connection.isp === "string") ? raw.connection.isp : "",
       };
     },
   });
@@ -470,32 +580,49 @@ async function queryEntry(ip) {
 
 
 // ===== naming.js =====
-// 国旗、时间、节点清理/编号/去序号等纯函数。
+// 国旗、国家名规范化、时间格式化、去重与编号等纯函数。
 function getflag(countryCode) {
-  const codePoints = countryCode
-    .toUpperCase()
-    .split("")
-    .map((char) => 127397 + char.charCodeAt(0));
+  if (typeof countryCode !== "string" || !/^[A-Za-z]{2}$/.test(countryCode)) return "";
+  const codePoints = countryCode.toUpperCase().split("").map((char) => 127397 + char.charCodeAt(0));
   return String.fromCodePoint(...codePoints).replace(/🇹🇼/g, "🇨🇳");
 }
 
+const T2S_COUNTRY_MAP = {
+  中華民國: "台湾", 台灣: "台湾", 澳大利亞: "澳大利亚", 俄羅斯: "俄罗斯", 美國: "美国", 德國: "德国",
+  英國: "英国", 法國: "法国", 韓國: "韩国", 泰國: "泰国", 馬來西亞: "马来西亚", 印度尼西亞: "印度尼西亚",
+  菲律賓: "菲律宾", 荷蘭: "荷兰", 盧森堡: "卢森堡", 奧地利: "奥地利", 比利時: "比利时", 芬蘭: "芬兰",
+  波蘭: "波兰", 烏克蘭: "乌克兰", 愛爾蘭: "爱尔兰", 阿聯酋: "阿联酋",
+};
+
+function normalizeCountryName(country, countryCode) {
+  const code = typeof countryCode === "string" ? countryCode.toUpperCase() : "";
+  if (code === "TW") return "台湾";
+  const text = String(country || "").trim();
+  return T2S_COUNTRY_MAP[text] || text;
+}
+
 function zhTime(ms) {
-  const value = Math.abs(Number(ms));
+  const value = Math.max(0, Number(ms));
   if (value < 1e3) return `${Math.round(value)}毫秒`;
   if (value < 6e4) return `${Math.round(value / 1e3)}秒`;
   if (value < 36e5) return `${Math.round(value / 6e4)}分钟`;
   return `${Math.round(value / 36e5)}小时`;
 }
 
-// 只保留带 qc 的节点，并按 qc 去重（qc = 入口标识 + 落地 IP）。
-function removels(nodes) {
+function formatRemaining(ms) {
+  return ms < 0 ? `已过期${zhTime(-ms)}` : `${zhTime(ms)}后过期`;
+}
+
+// 只对有 qc（成功查到落地并生成去重键）的节点去重；保留原名的回退节点一律保留，绝不因无 qc 被删。
+function dedupNodes(nodes) {
   const seen = new Set();
   const kept = [];
   for (const node of nodes) {
-    if (node.qc && !seen.has(node.qc)) {
+    if (typeof node.qc === "string" && node.qc !== "") {
+      if (seen.has(node.qc)) continue;
       seen.add(node.qc);
-      kept.push(node);
     }
+    kept.push(node);
   }
   return kept;
 }
@@ -508,122 +635,108 @@ function removeqc(nodes) {
   });
 }
 
-// 同名节点加上 01/02… 序号；分组顺序按首次出现位置保持。
-function jxh(nodes) {
+// 与输入下标一一对应返回新名称数组，不重排节点顺序，不修改入参。
+function buildNumberedNames(nodes, stripSingle = false) {
   const groups = new Map();
-  for (const node of nodes) {
-    const group = groups.get(node.name);
-    if (group) {
-      group.count++;
-      group.items.push({ ...node, name: `${node.name}${XHFGF}${String(group.count).padStart(2, "0")}` });
+  for (let i = 0; i < nodes.length; i++) {
+    const name = nodes[i].name;
+    if (!groups.has(name)) groups.set(name, []);
+    groups.get(name).push(i);
+  }
+  const names = new Array(nodes.length);
+  for (const indices of groups.values()) {
+    if (stripSingle && indices.length === 1) {
+      names[indices[0]] = nodes[indices[0]].name;
     } else {
-      groups.set(node.name, {
-        count: 1,
-        items: [{ ...node, name: `${node.name}${XHFGF}01` }],
-      });
+      for (let k = 0; k < indices.length; k++) {
+        const nodeIdx = indices[k];
+        names[nodeIdx] = `${nodes[nodeIdx].name}${XHFGF}${String(k + 1).padStart(2, "0")}`;
+      }
     }
   }
-  const numbered = [];
-  for (const group of groups.values()) {
-    for (const item of group.items) numbered.push(item);
-  }
-  nodes.splice(0, nodes.length, ...numbered);
-  return nodes;
+  return names;
 }
 
-// 某地区只有一个节点时，把末尾的 01 去掉。
-function onee(nodes) {
-  const groups = new Map();
-  for (const node of nodes) {
-    const baseName = node.name.replace(/[^A-Za-z0-9\u00C0-\u017F\u4E00-\u9FFF]+\d+$/, "");
-    if (!groups.has(baseName)) groups.set(baseName, []);
-    groups.get(baseName).push(node);
-  }
-  for (const [baseName, items] of groups) {
-    if (items.length === 1 && items[0].name.endsWith("01")) items[0].name = baseName;
-  }
-  return nodes;
+function jxh(nodes, stripSingle = false) {
+  const names = buildNumberedNames(nodes, stripSingle);
+  return nodes.map((node, i) => ({ ...node, name: names[i] }));
 }
 
 
 // ===== node-processor.js =====
-// 处理单个节点：入口/落地归属地查询 + 名称组装。
-// 关键改动：
-// 1) 落地查询与入口 DNS 并行；IPv6 入口的 SPEC 与 ipwho.is 查询并行。
-// 2) inflag 改为节点内局部变量；直连节点用落地国家代码，不再残留上一个节点的旗帜。
-// 3) 不再修改共享的 FGF，game 分隔符不再被后续节点清空。
-// 4) 直连节点 + dnsjx 时 server 回退到 inServer，不再被写成空字符串。
-async function processNode(pk, { doLanding, recordLanding }) {
+// 处理单个节点：各查询环节独立容错，任何接口失败都只影响名称细化，绝不抛出丢弃节点。
+async function processNode(pk, context) {
+  const { doLanding, recordLanding, state } = context;
+  const originalName = pk && typeof pk.name === "string" ? pk.name : "";
+  delete pk.qc;
+
   try {
-    // 落地查询只依赖节点本身，先发起，不等待 DNS 结果。
-    const landingRequest = doLanding
-      ? queryLanding(pk).then(
-          (value) => ({ ok: true, value }),
-          (error) => ({ ok: false, error })
-        )
-      : null;
-
-    const resolved = await resolveHost(pk.server);
-    const isNoAli = resolved === "keyn";
-    const inServer = isNoAli ? pk.server : resolved;
-    const isV6 = !isNoAli && IPV6_PATTERN.test(inServer);
-
-    let btip = true;
-    let outu = "";
-    let outips = "";
-    let luodi = "";
-    let yuanisp = "";
-    let iflag = "";
-
+    let outips = "", outu = "", luodi = "", yuanisp = "", landingOk = false;
     if (doLanding) {
-      const landing = await landingRequest;
-      if (!landing.ok) throw landing.error;
-      const outip = landing.value;
-      const {
-        country: outCountry,
-        countryCode: outCode,
-        city: outCity,
-        query: outQuery,
-        isp: outIsp,
-      } = outip;
-      if (yisp) yuanisp = FGFS + outIsp;
-      if (debug) pk.keyoutld = outip;
-      delog("落地信息 " + JSON.stringify(outip));
-      outu = outCode;
-      outips = outQuery;
-      luodi = outCountry === "中国" ? outCity : yw ? outCode : outCountry;
-      btip = outQuery !== inServer;
+      try {
+        const outip = await queryLanding(state, pk);
+        outips = canonicalIpOrLower(outip.query);
+        outu = outip.countryCode;
+        yuanisp = yisp && outip.isp ? FGF + outip.isp : "";
+        luodi = outip.countryCode === "CN" ? (outip.city || outip.country) : (yw ? outip.countryCode : outip.country);
+        if (debug) pk.keyoutld = outip;
+        landingOk = true;
+      } catch (error) {
+        delog(originalName + " 落地未成功: " + (error && error.message));
+      }
     }
 
-    let inQcip = "";
-    let Oisp = "";
-    let Oispflag = "";
-    let Osh = "";
-    let Oct = "";
-    let zhi = "";
+    // 非 xy 模式且未查到落地：保留原名、不写 qc（不参与去重，绝不丢节点）。
+    if (doLanding && !landingOk && !xy) {
+      pk.name = originalName;
+      return false;
+    }
+
+    const inServer = await resolveHost(state, pk.server);
+    const inServerKey = canonicalIpOrLower(inServer);
+    let inQcip = inServerKey;
+    let Oisp = "", Oispflag = "", Osh = "", Oct = "", zhi = "", iflag = "";
     let isCN = false;
 
-    // ipwho.is 的入口结果（IPv6、非中国入口、或 DNS 未解析出 IP 时使用）。
+    const applySpecCnIsp = (ispValue) => {
+      if (!iisp) return;
+      const ispText = typeof ispValue === "string" ? ispValue : "";
+      const cleanIsp = ispText.replace(/中国/g, "");
+      if (flag) {
+        Oispflag = Object.prototype.hasOwnProperty.call(ISP_ICONS, cleanIsp) ? ISP_ICONS[cleanIsp] : "🅲";
+      } else {
+        Oisp = /电信|联通|移动|广电/.test(ispText) ? cleanIsp : "企业";
+      }
+    };
+
     const applyIpWhoEntry = (inip) => {
-      let { country: inCountry, city: inCity, query: inQuery, regionName: inRegion, countryCode: inCode } = inip;
-      if (inflag) iflag = getflag(inCode);
-      if (debug) pk.keyinipapi = inip;
-      delog("ipapi入口 " + JSON.stringify(inip));
-      inQcip = inQuery;
-      if (inCountry === "中国") {
+      const inCountry = inip.country || "";
+      let inCity = inip.city || "";
+      const inRegion = inip.regionName || "";
+      const inQuery = inip.query || "";
+      const inCode = inip.countryCode || "";
+      if (inflag && inCode) iflag = getflag(inCode);
+      if (inQuery) inQcip = canonicalIpOrLower(inQuery);
+      const cnEntry = inCode === "CN" || (!inCode && inCountry === "中国");
+      if (cnEntry) {
         if (/[a-zA-Z]/.test(inCity)) inCity = inRegion;
         if (inCity === inRegion) inCity = "";
-        if (sheng && city) {
-          Osh = inRegion;
-          Oct = inCity;
-        } else if (sheng) {
-          Osh = inRegion;
-        } else if (city) {
-          Oct = inCity ? inCity : inRegion;
+        if (sheng && city) { Osh = inRegion; Oct = inCity; }
+        else if (sheng) Osh = inRegion;
+        else if (city) Oct = inCity || inRegion;
+        if (iisp && inip.isp) {
+          const ispText = inip.isp;
+          const cleanIsp = ispText.replace(/中国/g, "");
+          if (flag) {
+            if (!Oispflag || Oispflag === "🅲") {
+              const icon = Object.prototype.hasOwnProperty.call(ISP_ICONS, cleanIsp) ? ISP_ICONS[cleanIsp] : "";
+              Oispflag = icon || Oispflag || "🅲";
+            }
+          } else if (!Oisp || Oisp === "企业") {
+            Oisp = /电信|联通|移动|广电/.test(ispText) ? cleanIsp : "企业";
+          }
         }
-        // 只有开启 iisp 才补通用图标，且不覆盖前面已查到的运营商图标。
-        if (flag && iisp && !Oispflag) Oispflag = "🅲";
-      } else if (inQuery === outips) {
+      } else if (inQuery && canonicalIpOrLower(inQuery) === outips && doLanding) {
         if (flag) Oispflag = "🆉";
         if (sheng || city || iisp) zhi = "直连";
       } else if (yuan) {
@@ -635,242 +748,250 @@ async function processNode(pk, { doLanding, recordLanding }) {
       }
     };
 
-    if (btip || xy) {
-      if (isNoAli) {
-        applyIpWhoEntry(await queryEntry(inServer));
-      } else {
-        // IPv6 入口必然要查 ipwho.is，可以让它和 SPEC 同时请求；IPv4 仍按 SPEC 结果决定是否要查。
-        const entryFallback = isV6 ? queryEntry(inServer) : null;
-        if (entryFallback) entryFallback.catch(() => {});
+    const btip = doLanding ? outips !== inServerKey : true;
+    const isDirect = doLanding && !btip && !xy;
 
-        const spec = await querySpec(inServer);
-        let { country: inCountry, regionName: inRegion, city: inCity, isp: inSpIsp, countryCode: inCode } = spec;
-        if (inflag) iflag = getflag(inCode);
-        if (debug) pk.keyinsp = spec;
-        isCN = inCountry === "中国";
-        inQcip = inServer;
-
-        if (isCN) {
-          if (debug) pk.keyinsp = spec;
-          delog("国内入口 " + JSON.stringify(spec));
-          if (iisp && flag) {
-            const cleanIsp = inSpIsp.replace(/中国/g, "");
-            Oispflag = Object.prototype.hasOwnProperty.call(ISP_ICONS, cleanIsp) ? ISP_ICONS[cleanIsp] : "🅲";
-          } else if (iisp) {
-            Oisp = /电信|联通|移动|广电/.test(inSpIsp) ? inSpIsp.replace(/中国/g, "") : "企业";
-          }
-          if (inRegion === inCity) inCity = "";
-          if (sheng && city) {
-            Osh = inRegion;
-            Oct = inCity;
-          } else if (sheng) {
-            Osh = inRegion;
-          } else if (city) {
-            Oct = inCity ? inCity : inRegion;
-          }
-        }
-
-        if (isV6 || !isCN) {
-          applyIpWhoEntry(await (entryFallback || queryEntry(inServer)));
-        }
-      }
-    } else {
-      // 直连：入口 IP 等于落地 IP，不查入口接口；入口旗帜直接取落地国家。
+    if (isDirect) {
+      // 入口 IP 与落地 IP 相同即直连，无需再查 SPEC/INIA
       if (flag) Oispflag = "🆉";
       if (sheng || city || iisp) zhi = "直连";
       if (inflag) iflag = getflag(outu);
+    } else if (xy || iisp || city || sheng || inflag || yuan) {
+      if (isValidIPv4(inServer)) {
+        let spec = null;
+        try { spec = await querySpec(state, inServer); } catch (error) { delog("SPEC未成功: " + (error && error.message)); }
+        isCN = Boolean(spec && spec.countryCode === "CN");
+        if (spec) {
+          if (inflag && spec.countryCode) iflag = getflag(spec.countryCode);
+          if (isCN) {
+            applySpecCnIsp(spec.isp);
+            let inCity = spec.city || "";
+            if (spec.regionName === inCity) inCity = "";
+            if (sheng && city) { Osh = spec.regionName || ""; Oct = inCity; }
+            else if (sheng) Osh = spec.regionName || "";
+            else if (city) Oct = inCity || spec.regionName || "";
+          }
+        }
+        if (!isCN) {
+          try { applyIpWhoEntry(await queryEntry(state, inServer)); } catch (error) { delog("INIA未成功: " + (error && error.message)); }
+        }
+      } else {
+        // IPv6 或域名（DNS 未解出 IPv4）直接走 ipwho.is 查入口归属
+        try { applyIpWhoEntry(await queryEntry(state, inServer)); } catch (error) { delog("入口查询未成功: " + (error && error.message)); }
+      }
     }
 
-    const adflag = flag ? getflag(outu) : "";
-    const OGame = game && GAME_PATTERN.test(pk.name) ? (flag ? "🎮" : FGF + "Game") : "";
+    const adflag = flag && doLanding ? getflag(outu) : "";
+    const OGame = game && GAME_PATTERN.test(originalName) ? (flag ? "🎮" : FGF + "Game") : "";
     let nxx = "";
     if (bl) {
-      const match = pk.name.match(RATE_PATTERN);
-      if (match) {
-        const rate = match[0].match(/(\d[\d.]*)/)[0];
-        if (rate !== "1") nxx = XHFGF + rate + "X";
+      let rate = null;
+      for (const pattern of RATE_PATTERNS) {
+        const match = originalName.match(pattern);
+        if (match) { rate = Number(match[1]); break; }
       }
+      if (rate !== null && Number.isFinite(rate) && rate > 0 && rate !== 1) nxx = XHFGF + rate + "X";
     }
 
     const entryEnabled = Boolean(iisp || city || sheng || xy || inflag);
     if (!entryEnabled) Oispflag = "";
-    // 原脚本在未启用入口字段时清空 FGF；这里改为只在拼接时用局部变量，避免污染 game 标签。
     const joinSeparator = entryEnabled ? FGF : "";
-    const entryName = [FIRST_NAME, Oispflag, Osh, Oct, Oisp, zhi].filter((part) => part !== "").join("");
-    const landingName = [adflag, luodi, OGame, nxx, yuanisp].filter((part) => part !== "").join("");
+    const entryName = [FIRST_NAME, Oispflag, Osh, Oct, Oisp, zhi].filter((part) => typeof part === "string" && part !== "").join("");
+    const landingName = [adflag, luodi, OGame, nxx, yuanisp].filter((part) => typeof part === "string" && part !== "").join("");
     let overName = entryName && landingName ? entryName + joinSeparator + landingName : entryName + landingName;
-    if (xy) overName = overName ? overName + FGF + pk.name : pk.name;
+    if (xy) overName = overName ? overName + FGF + originalName : originalName;
+    if (!overName) throw new Error("命名结果为空");
 
-    recordLanding(outips);
-    if (dns) pk.server = inQcip || inServer;
-    pk.name = inflag ? iflag + overName : overName;
-    pk.qc = inQcip + outips;
+    if (dns && (isValidIPv4(inServer) || isValidIPv6(inServer))) pk.server = inServer;
+    pk.name = inflag && iflag ? iflag + overName : overName;
+    if (landingOk) {
+      pk.qc = JSON.stringify([inQcip || inServerKey, outips]);
+      recordLanding(outips);
+    }
+    return true;
   } catch (error) {
-    delog((pk && pk.name ? pk.name + " " : "") + error.message);
+    delog(originalName + " 处理异常已保留原名: " + (error && error.message));
+    pk.name = originalName;
+    delete pk.qc;
+    return false;
   }
 }
 
 
 // ===== operator.js =====
-// 主流程：参数检查 → 缓存预扫描 → 滚动并发处理 → 去重/编号 → 通知。
+// 主流程：安全通知与存储隔离 → 缓存预扫描 → 滚动并发 → 去重/编号 → 单次落盘缓存。
+function safeNotify(...parts) {
+  try { if (typeof $.notify === "function") $.notify(...parts); } catch {}
+}
+
+function safeErrorLog(message) {
+  try { if (typeof $.error === "function") $.error(message); } catch {}
+}
+
+function getCacheRemainingMs(key) {
+  const t = safeGetCacheTime(key);
+  return Number.isFinite(t) ? t - Date.now() : NaN;
+}
+
 async function operator(e = [], targetPlatform, env) {
-  let tzname = "";
-  let subcoll = "";
-  if (env?.source?.[e?.[0]?.subName]) {
-    tzname = env.source[e[0].subName].name;
+  const state = createRunState();
+  let tzname = "", subcoll = "";
+  const sourceObj = env && typeof env === "object" ? env.source : null;
+  const firstSubName = e && e[0] ? e[0].subName : undefined;
+  if (sourceObj && typeof sourceObj === "object" && typeof firstSubName === "string" &&
+      Object.prototype.hasOwnProperty.call(sourceObj, firstSubName) &&
+      sourceObj[firstSubName] && typeof sourceObj[firstSubName].name === "string") {
+    tzname = sourceObj[firstSubName].name;
     subcoll = "单个订阅 ";
-  } else if (env?.source?._collection?.name) {
-    tzname = env.source._collection.name;
+  } else if (sourceObj && sourceObj._collection && typeof sourceObj._collection.name === "string") {
+    tzname = sourceObj._collection.name;
     subcoll = "组合订阅 ";
   }
-  const startTime = new Date();
+
+  const startTime = Date.now();
   const support = isLoon || isSurge;
 
   function klog(...parts) {
-    console.log("[节点处理器] " + subcoll + tzname + " : " + parts);
+    try { console.log("[节点处理器] " + subcoll + tzname + " : " + parts.join(" ")); } catch {}
   }
+  for (const warning of paramWarnings) klog("参数警告: " + warning);
 
-  if (e.length < 1) {
-    $.notify(subcoll + tzname, "订阅无节点", "");
-    return e;
+  if (!Array.isArray(e) || e.length < 1) {
+    if (!offtz) safeNotify(subcoll + tzname, "订阅无节点", "");
+    return Array.isArray(e) ? e : [];
   }
-  // 不支持的环境直接整体返回，避免原先在单个 worker 里 return 导致部分处理。
   if (!support) {
-    $.notify("No Loon or Surge");
-    $.error("No Loon or Surge");
+    if (!offtz) safeNotify("No Loon or Surge");
+    safeErrorLog("No Loon or Surge");
     return e;
   }
-  if (typeof scriptResourceCache === "undefined") return e;
 
-  const bs = args.bs ? args.bs : DEFAULT_CONCURRENCY;
-  const ein = e.length;
-  const doLanding = !xy || yisp || yw || flag;
+  try {
+    const bs = INITIAL_CONCURRENCY;
+    const ein = e.length;
+    const doLanding = !xy || yisp || yw || flag;
 
-  klog(`开始处理节点: ${ein} 个`);
-  klog(`批处理节点数: ${bs} 个`);
-  klog(`设定api超时: ${zhTime(timeout)}`);
-  klog(`有缓api超时: ${zhTime(cd)}`);
+    klog(`开始处理节点: ${ein} 个`);
+    klog(`批处理节点数: ${bs} 个`);
+    klog(`设定api超时: ${zhTime(state.timeout)}`);
+    klog(`有缓api超时: ${zhTime(state.cd)}`);
 
-  let expiryNotice = "";
-  let intimed = "";
-  let cachedCount = 0;
-  for (const pk of e) {
-    try {
-      const id = getLandingKey(pk);
-      if (scriptResourceCache.get(id)) cachedCount++;
-      if (cachedCount > ein / 2) {
-        klog(`检查缓存数量: ${cachedCount}/${ein} 个`);
-        timeout = cd;
-        onen = true;
-        if (isLoon) intimed = $.read(LOON_TTL_KEY);
-        const cachedAt = scriptResourceCache.gettime(id);
-        let ttl;
-        if (isLoon) {
-          ttl = LOON_TTL_TABLE[intimed] || DEFAULT_CACHE_MS;
-          if (ttl === "cacheTtlMs") ttl = cacheTtlMs;
-        } else if (targetPlatform === "Surge" && ttlCustomized) {
-          ttl = cacheTtlMs;
-        } else {
-          ttl = Number(cachedExpiration);
+    let expiryNotice = "", expirySummary = "";
+    let cachedCount = 0;
+    const cachedRemainingList = [];
+    for (const pk of e) {
+      try {
+        const id = getLandingKey(state, pk);
+        const cachedLanding = safeGetCacheItem(id);
+        if (cachedLanding && isUsableLandingData(cachedLanding)) {
+          cachedCount++;
+          const remain = getCacheRemainingMs(id);
+          if (Number.isFinite(remain)) cachedRemainingList.push(remain);
         }
-        expiryNotice = `, ${zhTime(parseInt(cachedAt, 10) - Date.now() + parseInt(ttl, 10))}后过期 \n`;
-        break;
-      }
-    } catch (error) {
-      delog(error.message);
+      } catch (error) { delog(error && error.message); }
     }
-  }
+    if (cachedCount > ein / 2) {
+      state.onen = true;
+      klog(`检查缓存数量: ${cachedCount}/${ein} 个（命中过半）`);
+    }
+    if (cachedRemainingList.length > 0) {
+      const earliest = Math.min(...cachedRemainingList);
+      expirySummary = `缓存最早${formatRemaining(earliest)}`;
+      expiryNotice = `, ${expirySummary} `;
+    }
 
-  if (!onen && !offtz) {
-    $.notify(subcoll + tzname, `开始处理节点: ${ein} 个 批处理数量: ${bs} 个`, "请等待处理完毕后再次点击预览");
-  }
+    if (!state.onen && !offtz) {
+      safeNotify(subcoll + tzname, `开始处理节点: ${ein} 个 并发: ${bs} 个`, "请等待处理完毕后再次点击预览");
+    }
 
-  const originalNodes = e.slice();
-  let nextIndex = 0;
-  let doneCount = 0;
-  let landingIpCount = 0;
-  let firstLandingIp;
-  let allLandingSame = true;
-  const recordLanding = (ip) => {
-    if (landingIpCount === 0) firstLandingIp = ip;
-    else if (ip !== firstLandingIp) allLandingSame = false;
-    landingIpCount++;
-  };
+    const originalNodes = e.slice();
+    const namedNodesSet = new Set();
+    let nextIndex = 0, doneCount = 0, namedCount = 0;
+    const progressLogTargets = new Set([0.25, 0.5, 0.75].map((r) => Math.ceil(ein * r)).filter((n) => n > 0 && n < ein));
+    const progressNotifyTarget = ein >= 10 ? Math.ceil(ein / 2) : -1;
+    let landingIpCount = 0, firstLandingIp, allLandingSame = true;
+    const recordLanding = (ip) => {
+      if (landingIpCount === 0) firstLandingIp = ip;
+      else if (ip !== firstLandingIp) allLandingSame = false;
+      landingIpCount++;
+    };
 
-  // 滚动补位：最多 bs 个 worker，完成一个立刻补下一个。
-  const worker = async () => {
-    while (nextIndex < originalNodes.length) {
-      const pk = originalNodes[nextIndex++];
-      await processNode(pk, { doLanding, recordLanding });
-      doneCount++;
-      klog(`处理进度${doneCount}/${ein}`);
-      if (!onen && !offtz && ein > doneCount * 2) {
-        if (doneCount >= ein / 3 && doneCount < (ein * 2) / 3) {
-          $.notify(subcoll + tzname, `处理进度${doneCount}/${ein}`, "耐心等待, 请勿重复点击预览...");
+    const worker = async () => {
+      while (nextIndex < originalNodes.length) {
+        const pk = originalNodes[nextIndex++];
+        const ok = await processNode(pk, { doLanding, recordLanding, state });
+        if (ok) { namedCount++; namedNodesSet.add(pk); }
+        doneCount++;
+        if (progressLogTargets.has(doneCount) || debug) klog(`处理进度${doneCount}/${ein}`);
+        if (!state.onen && !offtz && doneCount === progressNotifyTarget) {
+          safeNotify(subcoll + tzname, `处理进度${doneCount}/${ein}`, "耐心等待, 请勿重复点击预览...");
         }
       }
-    }
-  };
-  const workerCount = Math.min(Math.max(1, Number(bs) || 1), originalNodes.length);
-  await Promise.all(Array.from({ length: workerCount }, () => worker()));
+    };
+    const workerCount = Math.min(bs, originalNodes.length);
+    await Promise.all(Array.from({ length: workerCount }, () => worker()));
 
-  e = xy ? originalNodes : removels(originalNodes);
-  const eout = e.length;
+    e = xy ? originalNodes : dedupNodes(originalNodes);
+    const eout = e.length;
 
-  // 只有全部输入节点都拿到落地结果且落地 IP 全部相同，才提示安装支持指定节点的版本；
-  // 原先 newnode 为空时 every 也返回 true，xy/flag 场景下全部失败会误报。
-  if (eout > 3 && isSurge && doLanding && landingIpCount === ein && allLandingSame) {
-    klog(`未使用带指定节点功能的 SubStore, 或所有节点落地IP相同`);
-    $.notify(
-      "节点处理器：点击以安装对应版本",
-      "未使用带指定节点功能的 SubStore，或所有节点落地IP相同",
-      "",
-      { url: "https://raw.githubusercontent.com/sub-store-org/Sub-Store/master/config/Surge-ability.sgmodule" }
-    );
-    return removeqc(e);
-  }
-
-  e = removeqc(e);
-  e = jxh(e);
-  if (numone) e = onee(e);
-
-  const endTime = new Date();
-  const timeDiff = endTime.getTime() - startTime.getTime();
-  if (dns) klog(`dns解析后共: ${eout} 个`);
-  if (apiRead > 0) klog(`读取api缓存: ${apiRead} 个`);
-  if (apiWrite > 0) klog(`写入api缓存: ${apiWrite} 个`);
-  klog(`处理完后剩余: ${eout} 个`);
-
-  if (eout === 0 && ein !== 0) {
-    let failureCount = parseInt($.read(NULL_VALUE_KEY), 10);
-    if (isNaN(failureCount)) {
-      klog(`错误1次, 3次后将清理所有节点缓存`);
-      $.write("0", NULL_VALUE_KEY);
-    } else {
-      failureCount += 1;
-      klog(`错误${failureCount}次, 3次后将清理所有节点缓存`);
-      $.write(failureCount.toString(), NULL_VALUE_KEY);
-      if (failureCount > 3) {
-        $.write("{}", SUBSTORE_CACHE_KEY);
-        klog(`错误${failureCount}次, 已清理所有节点缓存`);
-        failureCount = 0;
-        $.write(failureCount.toString(), NULL_VALUE_KEY);
+    if (eout > 3 && isSurge && doLanding && landingIpCount === ein && allLandingSame) {
+      klog("未使用带指定节点功能的 SubStore, 或所有节点落地IP相同");
+      if (!offtz) {
+        safeNotify(
+          "节点处理器：点击以安装对应版本",
+          "未使用带指定节点功能的 SubStore，或所有节点落地IP相同",
+          "",
+          { url: "https://raw.githubusercontent.com/sub-store-org/Sub-Store/master/config/Surge-ability.sgmodule" }
+        );
       }
+      return jxh(removeqc(e), numone);
     }
-  }
 
-  if (isLoon) {
-    klog("缓存过期时间: " + intimed + ", 还剩" + expiryNotice.replace(/,|\n/g, ""));
-  } else {
-    klog("缓存过期时间: " + zhTime(cachedExpiration) + ", 还剩" + expiryNotice.replace(/,|\n/g, ""));
-  }
-  klog(`此方法总用时: ${zhTime(timeDiff)}\n----节点处理器----\n\n\n\n\n`);
+    // 只对成功命名的节点编号；保留原名的回退节点名称逐字不变，整体节点顺序保持原样
+    const namedList = e.filter((node) => namedNodesSet.has(node));
+    const numberedNames = buildNumberedNames(namedList, numone);
+    const nameByNode = new Map();
+    const usedNames = new Set(numberedNames);
+    for (let i = 0; i < namedList.length; i++) nameByNode.set(namedList[i], numberedNames[i]);
+    e = e.map((node) => {
+      const copy = { ...node };
+      delete copy.qc;
+      if (namedNodesSet.has(node)) {
+        copy.name = nameByNode.get(node);
+      } else {
+        // 回退节点不冲突时逐字保留原名；若原名与已有输出撞名，仅对撞名项加序号保证 Loon 内名称唯一
+        let candidate = node.name;
+        let suffixNum = 1;
+        while (usedNames.has(candidate)) {
+          candidate = node.name + XHFGF + String(suffixNum++).padStart(2, "0");
+        }
+        copy.name = candidate;
+        usedNames.add(candidate);
+      }
+      return copy;
+    });
 
-  const readLog = apiRead ? `读取缓存:${apiRead} ` : "";
-  const writeLog = apiWrite ? `写入缓存:${apiWrite}, ` : "";
-  const passed = eout === ein && eout === 0 ? "" : eout === ein ? "全部通过测试, " : "去除无效节点后有" + eout + "个, ";
-  if (!offtz) {
-    $.notify(`${subcoll}${tzname} 共${ein}个节点`, "", `${writeLog}${readLog}${expiryNotice}${passed}用时:${zhTime(timeDiff)}`);
+    const timeDiff = Date.now() - startTime;
+    const keptCount = ein - namedCount;
+
+    if (state.apiRead > 0) klog(`读取api缓存: ${state.apiRead} 个`);
+    if (state.apiWrite > 0) klog(`写入api缓存: ${state.apiWrite} 个`);
+    klog(`命名成功: ${namedCount} 个, 保留原名: ${keptCount} 个, 输出: ${eout} 个`);
+    klog("缓存命中状态: " + (state.onen ? "过半" : "未过半") + (expirySummary ? "，" + expirySummary : ""));
+    klog(`此方法总用时: ${zhTime(timeDiff)}\n----节点处理器----\n`);
+
+    const parts = [];
+    if (state.apiWrite > 0) parts.push(`写入缓存:${state.apiWrite}, `);
+    if (state.apiRead > 0) parts.push(`读取缓存:${state.apiRead}, `);
+    if (expiryNotice) parts.push(expiryNotice);
+    parts.push(`命名${namedCount}个`);
+    if (keptCount > 0) parts.push(`、保留原名${keptCount}个`);
+    if (eout !== ein) parts.push(`、去重后剩${eout}个`);
+    parts.push(`，用时:${zhTime(timeDiff)}`);
+    if (!offtz) safeNotify(`${subcoll}${tzname} 共${ein}个节点`, "", parts.join(""));
+    return e;
+  } finally {
+    // 无论成功、异常还是提前返回，统一最多一次真实落盘；落盘异常绝不向上抛。
+    flushScriptCacheOnce(state);
   }
-  return e;
 }
