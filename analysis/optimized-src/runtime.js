@@ -10,7 +10,7 @@ const IP_API_LANDING_URL = "http://ip-api.com/json/?lang=zh-CN&fields=status,que
 const CF_TRACE_URL = "https://www.cloudflare.com/cdn-cgi/trace";
 const ALI_DNS = ["223.5.5.5", "223.6.6.6"];
 
-const DEFAULT_TIMEOUT_MS = 5000;
+const DEFAULT_TIMEOUT_MS = 2000;
 const DEFAULT_CONCURRENCY = 10;
 const MAX_CONCURRENCY = 100;
 const MAX_TIMER_MS = 2147483647; // setTimeout 最大安全毫秒数（2^31-1），超过会溢出立刻触发

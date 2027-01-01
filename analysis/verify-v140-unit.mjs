@@ -15,6 +15,13 @@ const md5 = (s) => crypto.createHash("md5").update(s, "utf8").digest("hex");
   check(e.mainApi.isValidIPv6("2001:db8::1") === net.isIPv6("2001:db8::1") && !e.mainApi.isValidIPv6("fe80::1%") && e.mainApi.isValidIPv6("fe80::1%eth0"), "IPv6 与 net.isIPv6 一致且空 zone 拒绝");
 }
 
+// 1b. 默认 timeout 固定沿用原版 2000ms（用户明确要求默认 timeout 以原版为准，不再改动）
+{
+  const e = createEnv();
+  await e.run([e.makeNode({ name: "默认超时", server: "10.8.8.8" })], { offtz: true });
+  check(e.httpTimeoutValues.length > 0 && e.httpTimeoutValues.every((v) => v === 2000), "不传 timeout 参数时原生请求超时默认严格为 2000ms", JSON.stringify(e.httpTimeoutValues));
+}
+
 // 2. 查不到落地剔除（成功率 25% > 15% 护栏 → 15 个失败剔除，5 个成功命名保留）
 {
   const e = createEnv();

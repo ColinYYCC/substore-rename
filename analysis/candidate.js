@@ -1,9 +1,9 @@
 /*
 V2 节点处理器（Loon 2.46.2 实测）：按真实落地归属地重命名，默认如 "美国 01"（大陆用城市名，台湾统一 "台湾"）。
-支持 Surge / Loon。用法：Sub-Store 脚本操作添加，参数拼在链接 # 后（如 #bs=12&timeout=5000&flag）或用内联参数。
+支持 Surge / Loon。用法：Sub-Store 脚本操作添加，参数拼在链接 # 后（如 #bs=12&flag）或用内联参数。
 
 删节点规则（非 xy 模式）：查不到落地的节点会被剔除，内置三重防误删：
-1. 默认 timeout=5000ms：经节点落地常需 2～4.5 秒，设 2000 易误删慢节点。
+1. 超时参数可调：默认 timeout=2000ms（沿用原版默认值，可按需用 timeout= 参数调大）。
 2. 遇 429/限流自动改用 Cloudflare trace 经同一节点补查，补回结果写入主缓存。
 3. 节点数 >=10 且落地成功率 <15% 判定接口整体故障，本轮不按查不到剔除（未查到的保留原名，成功节点仍去重）。
 落地失败另记 10 分钟负缓存（ng3- 前缀，不受 h/min 影响）。入口查询（DNS/SPEC/ipwho.is）失败只影响前缀，绝不删节点。
@@ -17,7 +17,7 @@ V2 节点处理器（Loon 2.46.2 实测）：按真实落地归属地重命名�
 ----------------
 参数说明：
 [bs=]       并发数，默认 10，范围 1～100（小数取整），非法回退 10。
-[timeout=]  单次请求超时（毫秒），默认 5000；非 xy 下设太短会把慢节点当查不到剔除。
+[timeout=]  单次请求超时（毫秒），默认 2000（沿用原版默认）；非 xy 下查不到落地的节点会被剔除。
 [cd=]       缓存命中过半后未命中节点的超时（毫秒）：默认 0 沿用 timeout；>=1 改用该值（太小同样会超时剔除，并非保留）。
 [h=]/[min=] 缓存有效期（小时/分钟，正数），同传优先 min；不传沿用官方设置。
 [xy]        保留模式：不剔除、不去重，名字末尾拼原名；开 yisp/yw/flag 仍查落地并把落地信息拼在原名前。
@@ -60,7 +60,7 @@ const IP_API_LANDING_URL = "http://ip-api.com/json/?lang=zh-CN&fields=status,que
 const CF_TRACE_URL = "https://www.cloudflare.com/cdn-cgi/trace";
 const ALI_DNS = ["223.5.5.5", "223.6.6.6"];
 
-const DEFAULT_TIMEOUT_MS = 5000;
+const DEFAULT_TIMEOUT_MS = 2000;
 const DEFAULT_CONCURRENCY = 10;
 const MAX_CONCURRENCY = 100;
 const MAX_TIMER_MS = 2147483647; // setTimeout 最大安全毫秒数（2^31-1），超过会溢出立刻触发
